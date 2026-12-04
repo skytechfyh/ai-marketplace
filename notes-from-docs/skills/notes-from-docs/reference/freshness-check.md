@@ -31,6 +31,8 @@ source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_note_claims.py \
 
 ## F2 — 搜索最新官方版本（technical 路径）
 
+> 通用工具说明：下文 `WebSearch` / `WebFetch` 代表当前环境的联网搜索与网页抓取能力（如 Claude Code 的 `WebSearch`/`WebFetch`、Antigravity 的 `search_web`、Pi 的 web 扩展或 `curl -sL`；若当前环境完全无法联网，如实说明无法完成在线核验，绝不凭记忆编造结论）。
+
 ```
 WebSearch: "<tech> latest stable release site:官方域名 OR release notes"
 ```
@@ -54,7 +56,7 @@ WebFetch: 官方 API 文档页（按 classes 列表中的关键类名定位章�
 WebFetch: 官方配置参考页（按 configs 列表定位）
 ```
 
-打印所用 URL（写入报告 frontmatter）。每次 WebFetch 后立即记录核验结论，不积压。
+打印所用 URL（写入报告 frontmatter）。每次抓取官方文档页后立即记录核验结论，不积压。
 
 ## F4 — 逐一核验（technical 路径）
 

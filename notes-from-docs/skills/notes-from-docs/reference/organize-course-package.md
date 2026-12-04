@@ -34,11 +34,11 @@ source ~/.zprofile && python3 __SKILL_DIR__/scripts/organize.py \
   `upload_image()` 自动上传（内容 md5 去重，重复图片/重复运行不会产生冗余对象）。
 - 若 `package_dir` 根目录下有 PDF 课件，逐页提取标题/正文/表格，以 `## 课件 XX：TITLE` 段落输出
   在合并文档最前面（`--use-claude` 可选：设置 `ANTHROPIC_API_KEY` 后调外部 API 直接重排；默认
-  不加此参数，输出逐页原始提取内容，由 Claude Code 在 Step 2 直接重排）。
+  不加此参数，输出逐页原始提取内容，由当前 Agent 在 Step 2 直接重排）。
 - 完成后自动跑一遍脚本内置的 Mermaid/表格格式自动修复（`_fix_mermaid_block` /
   `fix_markdown_tables`），打印修复/警告报告。
 
-## Step 2 — 重写课件 section（Claude Code 直接做）
+## Step 2 — 重写课件 section（当前 Agent 直接做）
 
 脚本跑完后，读取生成文件，**只重写 `## 课件 ...` section**，`## 动手实操` 之后的内容保持原样
 不动（那部分已经是脚本合并好的成稿 md，不需要再改写）。
@@ -109,7 +109,7 @@ Mermaid 图，必须核验语法无 `[ERROR]` 才算完成。
 | `package_dir` | yes | 资料包目录绝对路径（如 `01资料包`） |
 | `output_dir` | yes | 输出目录 |
 | `--filename` | no | 自定义输出文件名（不含 `.md`），默认取 PDF 封面标题 |
-| `--use-claude` | no | 调外部 Claude API 重排 PDF（需要 API key；Claude Code 环境下不需要，Step 2 由 Claude Code 直接重排） |
+| `--use-claude` | no | 调外部 Claude API 重排 PDF（需要 API key；Agent 交互环境下不需要，Step 2 由当前 Agent 直接重排） |
 
 ## Batch processing all packages
 

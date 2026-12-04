@@ -233,14 +233,14 @@ base64 from context and prevents request-body overflow.
 
 **执行时，必须按顺序完成以下三步，再进入 A6/A7（未完成不得推进）：**
 1. 打印在文档中找到的原始版本（如 "Flink 1.15.3"）
-2. 用 `WebSearch` 搜索最新稳定版，用 `WebFetch` 拉取官方功能文档页面（非 release notes）——打印所用的官方文档 URL，至少覆盖本文档的主要章节
+2. 用当前环境的联网搜索工具搜索最新稳定版，用网页抓取工具拉取官方功能文档页面（非 release notes；如 Claude Code 的 `WebSearch`/`WebFetch`、Antigravity 的 `search_web`、Pi 的 web-access 扩展或等价工具；无内置抓取工具时直接走下方 `curl` 降级链）——打印所用的官方文档 URL，至少覆盖本文档的主要章节
 3. 打印 re-baseline map（格式：`旧 → 新`，至少列出 5 条 API/配置/术语/推荐做法变更；若版本差异确实极小需附说明）
 
 > **不执行上述三步就进入 A6 = 只做了格式转换，未做版本对齐，输出视为不合格。**
 
 **官方文档抓取失败时的降级链（按顺序尝试，每一步都要把结果打印出来）：**
 
-WebSearch/WebFetch 可能因模型路由、域名安全限制、超时或 403/404 而失败（如部分站点或代理网关偶发拦截）。
+联网搜索/网页抓取工具（`WebSearch`/`WebFetch` 等）可能因模型路由、环境未配置联网扩展、域名安全限制、超时或 403/404 而失败（如部分站点或代理网关偶发拦截）。
 遇到失败不能直接放弃，要依次尝试：
 
 1. **换同站其它入口 / 官方包注册表**：
@@ -248,7 +248,7 @@ WebSearch/WebFetch 可能因模型路由、域名安全限制、超时或 403/40
    - **包注册表官方 JSON API（锁定最新稳定版本号）**：PyPI `curl -sL https://pypi.org/pypi/<pkg>/json`（读 `info.version` / `info.requires_python`）、npm `curl -sL https://registry.npmjs.org/<pkg>/latest`；
    - 官方 reference 的另一个版本路径或 `llms.txt`（如 `https://docs.astral.sh/uv/llms.txt`）。
 2. **Bash `curl -sL`** 拉官方文档页面（加 `-A "Mozilla/5.0"`），再用 `python3` 去掉 HTML 标签后阅读相关段落。
-3. **WebSearch 结果摘要**：只用来**确认最新版本号**，**不能**拿它当 API 细节的依据。
+3. **联网搜索（如 `WebSearch`）结果摘要**：只用来**确认最新版本号**，**不能**拿它当 API 细节的依据。
 4. **以上都失败**：如实标为"**版本重对齐未完成**"，然后：
    - 正文保持原文版本的写法，在文首加 `[!WARNING]`，写明原文基于的版本、当前稳定版本号（如果第 3 步拿到了）、
      未能核对的 API 清单（列出具体类和方法），以及"落地前请按锁定版本核对"；
@@ -267,7 +267,7 @@ for a reader who might still meet old code. This is a re-write to the new versio
 of warnings bolted onto the old narrative.
 
 1. **Find the doc's version** in the manifest text (e.g. "Flink 1.15", "flink-1.15.3").
-2. **Pin the latest stable version**: `WebSearch` it, then `WebFetch` the **official current
+2. **Pin the latest stable version**: use the available web search and web fetch tools (e.g., `WebSearch`/`WebFetch`, `search_web`, Pi web extension, or `curl` fallback) to read the **official current
    docs** (the actual feature pages, not just release notes) for the features each chapter
    covers. You are rewriting *to* this version, so you must read how today's docs actually
    present these features — never rely on memory, never invent APIs/behavior/defaults.

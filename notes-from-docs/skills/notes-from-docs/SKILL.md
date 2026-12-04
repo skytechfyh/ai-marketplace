@@ -25,7 +25,11 @@ description: 将学习/培训资料转换为结构化、图解丰富、内容经
 B1…B6，资料包目录路径为独立的 Step 1…3），过程中会按需链接回本文件下方的全局规则，以及
 [reference/visualization.md](reference/visualization.md)、[reference/verification.md](reference/verification.md)、
 [reference/math-latex.md](reference/math-latex.md) 等共享规则文件。`__SKILL_DIR__` 在所有
-reference 文件的脚本命令里都指代本 skill 目录（即 `.../skills/notes-from-docs/`）。
+reference 文件的脚本命令里都指代**本 `SKILL.md` 所在的绝对目录**（执行命令前先由当前加载的
+`SKILL.md` 绝对路径取 `dirname` 解析，例如
+`SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 绝对路径>")" && pwd)"`；无论运行在 Claude Code
+`~/.claude/plugins/cache/...`、Pi `~/.pi/agent/...`、Antigravity `~/.gemini/config/plugins/...`、
+`~/.agents/skills/...` 还是本地工作目录，一律以此绝对路径替换 `__SKILL_DIR__`）。
 
 ## 🚨 全局硬规则（对所有格式生效，优先级最高）
 

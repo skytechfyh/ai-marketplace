@@ -20,8 +20,8 @@ metadata:
 SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 ```
 
-- 在 Perch Desktop / CLI 中：skill 目录由运行时给出（`Skill directory:` 一行），直接使用。
-- 在 Claude Code 中：插件安装在 `~/.claude/plugins/cache/<marketplace>/primary-exam-maker/<version>/skills/primary-exam-maker`，用 `ls` 确认版本目录后再拼路径。
+- 优先直接使用运行时提供的 `SKILL.md` 绝对路径或 skill 目录（Pi、Antigravity、Perch、Codex、OpenCode、`~/.agents/skills/` 等 harness 均会直接给出）。
+- 仅当运行时未直接提供绝对路径时（如部分 Claude Code 场景），再从插件安装目录（如 `~/.claude/plugins/cache/<marketplace>/primary-exam-maker/<version>/skills/primary-exam-maker`）用 `ls` 确认版本目录后拼出绝对路径。
 - 下文所有 `$SKILL_DIR/scripts/...` 都指这个绝对路径。
 
 ## 工作流程
