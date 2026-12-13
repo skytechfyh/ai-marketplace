@@ -19,6 +19,8 @@
     仍不可达的需人工排查（bucket 公共读设置 / 防盗链 / 链接本身失效）。
 """
 
+from __future__ import annotations
+
 import argparse
 import glob
 import os
@@ -48,8 +50,22 @@ _PLACEHOLDER_HOSTS = {
 _PLACEHOLDER_SUFFIXES = (".local", ".example", ".localhost", ".invalid")
 
 _TIMEOUT = 15  # 秒
-_OSS_HOST = "oss-cn-shanghai.aliyuncs.com"
-_OSS_CUSTOM = "sky-obsidian-images.oss-cn-shanghai.aliyuncs.com"
+_DEFAULT_OSS_BUCKET = "sky-obsidian-images"
+_DEFAULT_OSS_ENDPOINT = "https://oss-cn-shanghai.aliyuncs.com"
+
+
+def _oss_hosts() -> tuple[str, str, str]:
+    """Return (endpoint_host, custom_domain, bucket_host) from env vars or defaults."""
+    endpoint = os.environ.get("OSS_ENDPOINT", _DEFAULT_OSS_ENDPOINT).strip() or _DEFAULT_OSS_ENDPOINT
+    host = (urlparse(endpoint if "://" in endpoint else f"https://{endpoint}").hostname or "").lower()
+    bucket = os.environ.get("OSS_BUCKET_NAME", _DEFAULT_OSS_BUCKET).strip() or _DEFAULT_OSS_BUCKET
+    custom_raw = os.environ.get("OSS_CUSTOM_DOMAIN", "").strip()
+    if custom_raw:
+        custom = (urlparse(custom_raw if "://" in custom_raw else f"https://{custom_raw}").hostname or custom_raw).lower()
+    else:
+        custom = f"{bucket}.{host}" if host else ""
+    bucket_host = f"{bucket}.{host}" if host else ""
+    return host, custom, bucket_host
 
 
 def is_placeholder_or_local(url: str) -> bool:
@@ -162,7 +178,14 @@ def check_urls_parallel(url_list: list, workers: int = 8) -> list:
 
 
 def is_oss_url(url: str) -> bool:
-    return _OSS_HOST in url or _OSS_CUSTOM in url
+    """Return True if url points to the configured Aliyun OSS endpoint or custom domain."""
+    hostname = (urlparse(url).hostname or "").lower()
+    if not hostname:
+        return False
+    host, custom, bucket_host = _oss_hosts()
+    if hostname in {h for h in (host, custom, bucket_host) if h}:
+        return True
+    return bool(host and hostname.endswith(f".{host}"))
 
 
 def fix_with_reupload(images_dir: str) -> bool:

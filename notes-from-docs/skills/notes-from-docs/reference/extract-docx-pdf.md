@@ -327,52 +327,7 @@ version is never the main subject — the current stable release is.
 - **章节级（A1）**：若需在知识库新建目录须先征得用户确认；命中同系列目录（如 `01-第一周-…`）时对齐其命名、frontmatter 与 callout 风格；正文超过 5 MB 或 >15 讲 / >1,500 sections 时再拆分为多篇 + `00-索引.md`。
 - **行文与结构（A6）**：正文始终采用当前最新稳定版写法（课程项目型用旁注模式、降级失败保留原文+WARNING），旧版写法放在折叠 `[!WARNING]- 旧版（X.Y）写法`；按主题合并段落，严禁使用 `\n` 换行（一律 `<br/>`）；对 `truncated: true` 条目可基于官方文档补全并加 `[!NOTE] 原文截断说明`，不可补全则保留原文并标注"（原文截断）"。
 
-**代码语言转换规则（Scala → Java）**
-
-源文档代码块语言为 `scala`（或 `scala/java`）时，**Java 为主线，Scala 降级为折叠注**：
-
-```markdown
-```java
-// ① 主代码块：Java 等价实现（Java 8+ Stream/lambda/Flink Java API，不保留 Scala 语法）
-```
-
-> [!NOTE]- Scala 原版
->
-> > ```scala
-> > // ② 折叠：保留原文档的 Scala 代码
-> > ```
-```
-
-> 若源文档语言标注为 `scala/java`、或同时提供两版，以 Java 版为主，Scala 版折叠。
-> Kotlin 代码同理：Java 为主（若存在等价写法），Kotlin 降级折叠。
-
-> ⚠️ **版本对齐（与 A5 联动）**：转换后的 Java 代码必须使用 **A5 re-baseline map 中的最新 API**，
-> 不是原 Scala 代码对应的旧版 API 的简单翻译。例如 Flink Scala 旧版用 `ExecutionEnvironment`，
-> 转 Java 时要直接写当前版推荐的 `StreamExecutionEnvironment` + DataStream API，而不是翻译出
-> 同样已废弃的 Java 旧写法。**先 re-baseline，再转语言**。
-
-**Python 补充规则（Java / Scala / Kotlin → Python）**
-
-每个实质性 `java` / `scala` / `kotlin` 代码块（含 Scala→Java 转换后的块）之后紧跟：
-
-```markdown
-> [!TIP]- Python 等价实现
-> ```python
-> # 使用官方 SDK（pyflink / pyspark / kafka-python 等），优先标准库
-> ```
-```
-
-> ⚠️ **版本对齐（与 A5 联动）**：Python 代码同样基于**最新稳定版**的 Python SDK
-> （如 PyFlink 当前版、PySpark 当前版）——不是对旧 Java 代码的逐行翻译，而是最新 Python 推荐写法。
-> 需要时用联网检索或官方文档抓取确认 Python SDK 的当前 API，不要凭记忆写旧接口。
-
-**跳过条件**（不加 Python 块）：
-- 单行 CLI 命令或环境检查（如 `ollama -v`、`mvn --version`）
-- 纯配置片段（YAML / Properties / JSON / XML）
-- 代码语言为 `bash` / `shell` / `sql` / `text`
-- 不足 3 行的简短片段
-
-> Python 块**不替换**主代码块，只是补充；主线叙述仍以原语言（Java）为准。
+**代码语言转换与 Python 补充规则**：源文档为 `scala` / `scala/java` / `kotlin` 时，主代码块须基于 **A5 最新 API** 改写为 Java 实现并将原代码折叠至 `[!NOTE]`；每个 ≥3 行的实质性 `java` / `scala` / `kotlin` 块后附折叠 `> [!TIP]- Python 等价实现`（同样基于最新 Python SDK 并联网核对，单行 CLI/纯配置/SQL/Shell 跳过）。完整模板与例外见 [extract-docx-pdf-reference.md](extract-docx-pdf-reference.md#code-language-conversion-scalakotlin--java--python)。
 
 > Verify every re-baselined API/behavior against A5's fetched official docs before
 > writing it. When unsure whether the new version changed something, fetch and confirm —
@@ -407,13 +362,7 @@ wc -c "<out_dir>/01-文件名.md"   # 输出字节数
 | 大小 / 体量 | 处理方式 |
 |---|---|
 | ≤ 5,242,880 字节（5 MB）且源数 ≤ 15（或已按模块分篇） | 保持当前 `.md`，直接进 A7 |
-| > 5 MB 或单篇超 15 讲 / 1,500+ sections | 按课程模块或 H2 标题拆分为多文件（参见下方说明） |
-
-**超过 5 MB 时的拆分做法：**
-1. 将当前单一 MD 文件重命名为 `_draft.md` 备份。
-2. 在同一目录下新建多个章节文件（`01-xxx.md` `02-xxx.md` …），每个对应一个 H2 章节，沿用相同的 frontmatter 和 `[!QUESTION]/[!SUCCESS]` 结构。
-3. 删除 `_draft.md`，补写 `00-索引.md` 链接所有章节文件。
-4. 不重新运行 extract —— 内容已在草稿里，直接拆分复制即可。
+| > 5 MB 或单篇超 15 讲 / 1,500+ sections | 按课程模块或 H2 标题拆分为多文件（详见 [extract-docx-pdf-reference.md](extract-docx-pdf-reference.md#splitting-oversized-single-file-output--5-mb)） |
 
 ## A7 — Index + 内容核验 + report
 

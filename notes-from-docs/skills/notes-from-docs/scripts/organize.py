@@ -11,6 +11,8 @@ Requires (OSS mode): oss2  (pip install oss2)
 Optional: PyMuPDF / fitz  (pip install pymupdf)  — enables PDF extraction
 """
 
+from __future__ import annotations
+
 import sys
 import os
 import re

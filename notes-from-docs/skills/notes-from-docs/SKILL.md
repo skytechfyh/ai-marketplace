@@ -22,6 +22,7 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 
 - 优先直接使用运行时提供的 `SKILL.md` 绝对路径或 skill 目录（Pi、Antigravity、Perch、Codex、OpenCode、`~/.agents/skills/` 等均会提供）。
 - 若运行时未直接提供绝对路径（部分环境），可在对应插件安装缓存目录下确认版本后拼出绝对路径。
+- 在新环境首次运行，或遇到依赖缺失、OSS 环境变量、OCR 不可用等报错时，先运行 `python3 "$SKILL_DIR/scripts/check_env.py"`（支持 `--json`，不会打印密钥明文）做环境与依赖预检。
 
 ## Step 0 — 检测输入格式，路由到对应流程
 

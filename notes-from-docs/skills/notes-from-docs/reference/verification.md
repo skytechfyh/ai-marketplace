@@ -155,3 +155,13 @@ docx/pdf 路径（A6c）每章、mhtml 路径（B2 思考题章节）每篇笔�
 > 空闲分区拖住，窗口迟迟不触发。解决：`WatermarkStrategy.withIdleness(Duration.ofMinutes(1))`
 > 标记空闲分区，使其暂时退出 min 计算，让时间正常推进（见 3.5.3）。
 ```
+
+## check_env.py（环境与依赖预检）
+
+在新环境首次使用，或排查 `python-docx` / `pymupdf` / `beautifulsoup4` / `oss2` / OCR 引擎及 OSS 环境变量缺失时运行：
+
+```bash
+python3 "$SKILL_DIR/scripts/check_env.py" [--json]
+```
+
+只输出各依赖可用性与环境变量是否已配置（布尔值，绝不回显密钥明文），退出码 `0` 表示基础 Python 环境满足，可结合 JSON 中的 `capabilities` 判断需要启用 `--local` 还是完整依赖链。

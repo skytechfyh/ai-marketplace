@@ -48,12 +48,14 @@
 按「单篇独立成笔记」还是「整批合为一篇」选择不同工具：
 
 - **每文件一篇笔记**（主题相互独立）：循环调用 `extract_docx.py`：
-  ```bash
-  for f in "/path/to/资料"/*.docx; do
-    [[ "$f" == *"(1).docx" ]] && continue   # 跳过重复副本
-    python3 "$SKILL_DIR/scripts/extract_docx.py" "$f"
-  done
-  ```
+
+    ```bash
+    for f in "/path/to/资料"/*.docx; do
+      [[ "$f" == *"(1).docx" ]] && continue   # 跳过重复副本
+      python3 "$SKILL_DIR/scripts/extract_docx.py" "$f"
+    done
+    ```
+
 - **整批合并为一篇笔记**（同一门课多讲讲义）：使用 `extract_batch.py`（见 A0b）。
 
 ## Edge cases & compatibility
@@ -189,3 +191,16 @@ stream.assignTimestampsAndWatermarks(
 - 中文注释里的全角/半角标点混用
 
 标准流程：读取 `ocr_text.json[file].text` 作草稿骨架，同时用图像读取能力核对原图，输出**纠偏后的**代码块。若 `code_score` 较高但原图实际是工具栏/菜单等 UI 界面，按 UI 截图处理（嵌入 + `[!INFO]`）。
+
+## Code Language Conversion (Scala/Kotlin → Java + Python)
+
+- **Scala / Kotlin → Java**：源文档代码块为 `scala`、`scala/java` 或 `kotlin` 时，主代码块改写为基于 **A5 re-baseline map 最新 API** 的 Java 等价实现（先 re-baseline，再转语言），原 Scala/Kotlin 代码放入折叠 `> [!NOTE]- Scala 原版`（内嵌围栏前加空 `>` 行）。
+- **Java / Scala / Kotlin → Python 补充**：每个 ≥3 行的实质性代码块后紧跟折叠 `> [!TIP]- Python 等价实现`，同样采用当前最新稳定版 Python SDK（`pyflink` / `pyspark` / `kafka-python` 等）推荐写法并经官方文档核对。单行 CLI、纯配置（YAML/JSON/XML/Properties）、`bash`/`shell`/`sql`/`text` 或不足 3 行的片段跳过；Python 块不替换主代码块。
+
+## Splitting Oversized Single-File Output (> 5 MB)
+
+当单篇输出大于 5,242,880 字节（5 MB）或超过 15 讲 / 1,500+ sections 时，无需重跑提取：
+
+1. 将单一 MD 重命名为 `_draft.md` 备份。
+2. 同目录按 H2 章节拆建 `01-xxx.md`、`02-xxx.md` …，保留相同 frontmatter 与文末 `[!QUESTION]/[!SUCCESS]` 结构。
+3. 删除 `_draft.md`，补写 `00-索引.md` 链接所有章节。

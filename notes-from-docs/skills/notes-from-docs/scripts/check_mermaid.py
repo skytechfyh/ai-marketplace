@@ -28,6 +28,8 @@ Obsidian / Markdown 规则：
     [W6] callout 内嵌代码块围栏前后缺少空 `>` 分隔行
 """
 
+from __future__ import annotations
+
 import argparse
 import glob
 import os

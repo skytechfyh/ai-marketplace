@@ -308,5 +308,32 @@ class TestCheckEnv(unittest.TestCase):
         self.assertIn("packages", report)
 
 
+class TestCheckLinks(unittest.TestCase):
+    def test_is_oss_url_defaults_and_custom_env(self):
+        import check_links
+
+        orig = {k: os.environ.get(k) for k in ("OSS_BUCKET_NAME", "OSS_ENDPOINT", "OSS_CUSTOM_DOMAIN")}
+        try:
+            for k in orig:
+                os.environ.pop(k, None)
+            self.assertTrue(check_links.is_oss_url("https://sky-obsidian-images.oss-cn-shanghai.aliyuncs.com/a.png"))
+            self.assertFalse(check_links.is_oss_url("https://example.com/a.png"))
+
+            os.environ["OSS_BUCKET_NAME"] = "my-notes-bucket"
+            os.environ["OSS_ENDPOINT"] = "https://oss-cn-beijing.aliyuncs.com"
+            self.assertTrue(check_links.is_oss_url("https://my-notes-bucket.oss-cn-beijing.aliyuncs.com/img/1.png"))
+            self.assertFalse(check_links.is_oss_url("https://sky-obsidian-images.oss-cn-shanghai.aliyuncs.com/a.png"))
+
+            os.environ["OSS_CUSTOM_DOMAIN"] = "cdn.example-notes.cn"
+            self.assertTrue(check_links.is_oss_url("https://cdn.example-notes.cn/img/1.png"))
+            self.assertFalse(check_links.is_oss_url("https://example.com/a.png"))
+        finally:
+            for k, v in orig.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
 if __name__ == "__main__":
     unittest.main()

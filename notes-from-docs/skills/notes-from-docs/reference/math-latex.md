@@ -14,19 +14,22 @@ Obsidian 内置 MathJax，**数学公式一律用 LaTeX 渲染，绝不截图嵌
 **常见公式写法（直接参考，照抄改）**：
 
 - 缩放点积注意力（Scaled Dot-Product Attention）：
-  ```
-  $$
-  \text{Attention}(Q,K,V)=\text{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
-  $$
-  ```
+
+    ```markdown
+    $$
+    \text{Attention}(Q,K,V)=\text{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V
+    $$
+    ```
+
 - 多头注意力：`$$\text{MultiHead}(Q,K,V)=\text{Concat}(\text{head}_1,\dots,\text{head}_h)W^O$$`
 - 位置编码（Positional Encoding）：
-  ```
-  $$
-  PE_{(pos,2i)}=\sin\!\left(\frac{pos}{10000^{2i/d_{model}}}\right),\quad
-  PE_{(pos,2i+1)}=\cos\!\left(\frac{pos}{10000^{2i/d_{model}}}\right)
-  $$
-  ```
+
+    ```markdown
+    $$
+    PE_{(pos,2i)}=\sin\!\left(\frac{pos}{10000^{2i/d_{model}}}\right),\quad
+    PE_{(pos,2i+1)}=\cos\!\left(\frac{pos}{10000^{2i/d_{model}}}\right)
+    $$
+    ```
 - LayerNorm：`$$\text{LayerNorm}(x)=\gamma\odot\dfrac{x-\mu}{\sqrt{\sigma^2+\epsilon}}+\beta$$`
 
 **规则**：

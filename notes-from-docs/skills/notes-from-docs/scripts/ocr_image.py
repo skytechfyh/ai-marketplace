@@ -20,6 +20,8 @@ Engine preference: ocrmac (Apple Vision, no Homebrew) → pytesseract (if tesser
 On non-macOS without tesseract, prints a clear install hint.
 """
 
+from __future__ import annotations
+
 import sys
 import os
 import re
