@@ -14,6 +14,8 @@ ai-marketplace/
 ├── package.json                        # Pi 包清单（pi.skills 指向各插件 skills/，Claude 侧不读它）
 ├── .claude-plugin/
 │   └── marketplace.json                # 私有市场索引（Claude Code 专用）
+├── scripts/
+│   └── check_repo.py                   # 仓库统一自检脚本（版本同步/体积预算/跨端/全量测试）
 ├── notes-from-docs/                    # Plugin：学习/培训资料转 Obsidian 笔记
 │   ├── .claude-plugin/
 │   │   └── plugin.json
@@ -40,8 +42,10 @@ ai-marketplace/
 │               ├── suggest_diagrams.py
 │               ├── verify_content.py
 │               ├── check_mermaid.py
+│               ├── check_env.py
 │               ├── check_links.py
 │               └── extract_note_claims.py
+│   └── tests/                          # 单元测试与冒烟测试
 └── primary-exam-maker/                 # Plugin：小学二/三年级可打印试卷与练习生成
     ├── .claude-plugin/
     │   └── plugin.json
@@ -52,6 +56,7 @@ ai-marketplace/
     │       ├── data/                   # 教材字词/知识点目录/试卷模板
     │       ├── scripts/                # 规划/出题/校验/渲染/错题本脚本
     │       └── assets/                 # 打印样式等资源
+    ├── tools/                          # 开发者离线教材预处理工具
     └── tests/                          # 回归测试与黄金样例
 ```
 
@@ -166,6 +171,15 @@ agy plugin install ./primary-exam-maker
 |--------|------|---------|
 | `notes-from-docs` | .docx/.doc/.pdf/.html/.htm 培训文档、极客时间 .mhtml 专栏、极客时间课程资料包目录 → Obsidian 笔记（合并自原 doc-to-notes + mhtml-refine-to-md + organize-course-package） | Skills + Scripts |
 | `primary-exam-maker` | 小学二/三年级语文、数学、英语可打印试卷与练习生成，答案与家长阅卷表分离，PDF 排版渲染 | Skills + Scripts |
+
+## 仓库统一自检
+
+修改任何插件后，可运行以下脚本一次性校验版本一致性、Skill 体积预算、跨端可移植性及各插件测试套件：
+
+```bash
+python3 scripts/check_repo.py           # 完整自检（含 PDF 渲染）
+python3 scripts/check_repo.py --no-pdf  # 快速自检（跳过 PDF 渲染）
+```
 
 ---
 

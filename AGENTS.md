@@ -8,6 +8,7 @@
 LICENSE                           # MIT 开源协议
 package.json                      # Pi 包清单：pi.skills 列出各插件的 skills/ 目录
 .claude-plugin/marketplace.json   # 市场注册表，列出所有插件及其版本
+scripts/check_repo.py             # 仓库统一自检脚本（版本一致/体积/跨端/测试）
 <plugin-name>/
   .claude-plugin/plugin.json      # 单插件元数据（name、version、description）
   skills/<skill-name>/
@@ -28,7 +29,7 @@ package.json                      # Pi 包清单：pi.skills 列出各插件的 
 - `minor`（x.+1.0）：新增功能、新增 script、流程重构
 - `major`（+1.0.0）：破坏性变更、整体重写
 
-> 版本不 bump，marketplace 无法感知更新，已安装的用户不会收到新版本。
+> 版本不 bump，marketplace 无法感知更新，已安装的用户不会收到新版本。修改完成后可运行 `python3 scripts/check_repo.py` 统一校验版本一致性与插件测试。
 
 Pi 侧的包身份是 git 仓库 URL，版本靠 git tag/branch 控制，不读 `plugin.json`；新增含 `skills/`（或 `extensions/`、`prompts/`、`themes/`）的插件时，必须把它同步追加到根 `package.json` 的 `pi` 对应字段下。
 
