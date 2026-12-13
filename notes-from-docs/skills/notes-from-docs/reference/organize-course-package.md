@@ -24,7 +24,7 @@
 ## Step 1 — 运行脚本（图片上传 + PDF 原始提取）
 
 ```bash
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/organize.py \
+python3 $SKILL_DIR/scripts/organize.py \
   "/path/to/NNxx资料包" \
   "/path/to/SecondBrain/Courses"
 ```
@@ -33,8 +33,8 @@ source ~/.zprofile && python3 __SKILL_DIR__/scripts/organize.py \
 - 合并 `md版本`/`md版`/`md` 子目录下所有 `.md` 文件为一篇笔记，图片走 `upload_oss.py` 的
   `upload_image()` 自动上传（内容 md5 去重，重复图片/重复运行不会产生冗余对象）。
 - 若 `package_dir` 根目录下有 PDF 课件，逐页提取标题/正文/表格，以 `## 课件 XX：TITLE` 段落输出
-  在合并文档最前面（`--use-claude` 可选：设置 `ANTHROPIC_API_KEY` 后调外部 API 直接重排；默认
-  不加此参数，输出逐页原始提取内容，由当前 Agent 在 Step 2 直接重排）。
+  在合并文档最前面，随后由当前 Agent 在 Step 2 直接按主题重排。
+- 默认通过 `upload_oss.py` 上传图片；无 OSS 环境或需离线交付时可传 `--local`（将图片去重复制到 `--assets-dir` 或 `<output_dir>/assets/` 并生成相对路径引用）。
 - 完成后自动跑一遍脚本内置的 Mermaid/表格格式自动修复（`_fix_mermaid_block` /
   `fix_markdown_tables`），打印修复/警告报告。
 
@@ -43,12 +43,12 @@ source ~/.zprofile && python3 __SKILL_DIR__/scripts/organize.py \
 脚本跑完后，读取生成文件，**只重写 `## 课件 ...` section**，`## 动手实操` 之后的内容保持原样
 不动（那部分已经是脚本合并好的成稿 md，不需要再改写）。
 
-> ⚠️ **超时防护**：Cloudflare 超时 120s，课件内容较长时禁止一次性 Write 全部内容，必须先写骨架
+> ⚠️ **超时防护**：单步生成耗时过长易触发网关超时，课件内容较长时禁止一次性生成全部内容，必须先写骨架
 > 再逐节填充（对应 SKILL.md 全局硬规则 1）。
 
-### Step 2a — 写骨架（Edit，快速完成）
+### Step 2a — 写骨架（增量替换，快速完成）
 
-读取原始课件 section，规划 5-8 个主题分组，用 **Edit 工具**把原始 `## 课件 ...` section 整体
+读取原始课件 section，规划 5-8 个主题分组，用**文件编辑工具**把原始 `## 课件 ...` section 整体
 替换为只含 `###` 标题 + `<!-- FILL -->` 占位符的骨架，每节不超过 3 行：
 
 ```markdown
@@ -75,10 +75,10 @@ source ~/.zprofile && python3 __SKILL_DIR__/scripts/organize.py \
 
 **必须包含的固定末节**：`### 本节作业`（对应 PDF 中的作业/任务页）。
 
-### Step 2b — 逐节填充（Edit，每次一节）
+### Step 2b — 逐节填充（增量编辑，每次一节）
 
-骨架写完后**逐节**用 Edit 把 `<!-- FILL -->` 替换为该节完整结构化内容。**每次只处理一个 `###`
-节**，不合并多节写入；按骨架顺序从第一节到最后一节依次 Edit，不可乱序或跳跃。
+骨架写完后**逐节**用文件编辑工具把 `<!-- FILL -->` 替换为该节完整结构化内容。**每次只处理一个 `###`
+节**，不合并多节写入；按骨架顺序从第一节到最后一节依次更新，不可乱序或跳跃。
 
 每节内容规则：
 1. **按主题合并 slides**（不是按页码罗列）分组为 `###` 子节。
@@ -109,14 +109,15 @@ Mermaid 图，必须核验语法无 `[ERROR]` 才算完成。
 | `package_dir` | yes | 资料包目录绝对路径（如 `01资料包`） |
 | `output_dir` | yes | 输出目录 |
 | `--filename` | no | 自定义输出文件名（不含 `.md`），默认取 PDF 封面标题 |
-| `--use-claude` | no | 调外部 Claude API 重排 PDF（需要 API key；Agent 交互环境下不需要，Step 2 由当前 Agent 直接重排） |
+| `--local` | no | 离线模式：不上传 OSS，将图片按内容 MD5 去重复制到本地资源目录并使用相对路径 |
+| `--assets-dir` | no | 配合 `--local` 指定本地图片目录，默认 `<output_dir>/assets` |
 
 ## Batch processing all packages
 
 ```bash
 for pkg_dir in "/path/to/course_root"/*/; do
   [[ "$pkg_dir" == *"资料包"* ]] || continue
-  source ~/.zprofile && python3 __SKILL_DIR__/scripts/organize.py \
+  python3 $SKILL_DIR/scripts/organize.py \
     "$pkg_dir" \
     "__OUTPUT_DIR__"
 done

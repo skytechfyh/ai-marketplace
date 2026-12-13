@@ -20,7 +20,7 @@ OCR+视觉分析、版本重对齐、骨架填充写作、`verify_content.py`/`c
 **单个 html 文件**（用法与 `extract_docx.py` 完全同构）：
 
 ```bash
-python3 __SKILL_DIR__/scripts/extract_html.py \
+python3 $SKILL_DIR/scripts/extract_html.py \
   "/path/to/article.html"
 ```
 
@@ -32,12 +32,12 @@ python3 __SKILL_DIR__/scripts/extract_html.py \
 **每个文件成为合并笔记里的一个 H2 章节**：
 
 ```bash
-python3 __SKILL_DIR__/scripts/extract_batch.py \
+python3 $SKILL_DIR/scripts/extract_batch.py \
   "/path/to/课前学习资料" --pattern "*.html" --title "训练营名-课前学习资料"
 
 # 超过 12~15 个 html 时，先 --list 看全量排序，再按课程模块 --slice 分批提取成多篇 + 00-索引.md
-python3 __SKILL_DIR__/scripts/extract_batch.py "/path/to/课前学习资料" --pattern "*.html" --list
-python3 __SKILL_DIR__/scripts/extract_batch.py \
+python3 $SKILL_DIR/scripts/extract_batch.py "/path/to/课前学习资料" --pattern "*.html" --list
+python3 $SKILL_DIR/scripts/extract_batch.py \
   "/path/to/课前学习资料" --pattern "*.html" --slice 1-8 --title "00-1 模块一" --output-dir /tmp/doc_notes_m1
 ```
 
@@ -50,7 +50,7 @@ python3 __SKILL_DIR__/scripts/extract_batch.py \
 ## HTML 标签 → section 映射
 
 `extract_html.py` 把 html 解析成与 docx/pdf 相同的 `sections` 列表（schema 见
-[extract-docx-pdf.md](extract-docx-pdf.md#extracted-json-schema)）：
+[extract-docx-pdf-reference.md](extract-docx-pdf-reference.md#extracted-json-schema)）：
 
 | HTML 标签 | section type | 说明 |
 |---|---|---|
@@ -106,7 +106,7 @@ OSS+`[!INFO]`/跳过）照常执行，不需要因为图片"原来是远程的"�
 `verify_content.py` 走 **manifest 分支**，传参与 docx/pdf 路径完全一致：
 
 ```bash
-python3 __SKILL_DIR__/scripts/verify_content.py \
+python3 $SKILL_DIR/scripts/verify_content.py \
   /tmp/doc_notes_<name>/manifest.json <笔记.md 或笔记目录> --type <technical|conceptual>
 ```
 

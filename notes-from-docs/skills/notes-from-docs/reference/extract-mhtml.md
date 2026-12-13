@@ -9,7 +9,7 @@
 
 ## 📥 输入参数 (Inputs)
 - `Source_File`: 待处理的源 `.mhtml` 文件绝对路径。
-- `Target_Directory`: (可选) 笔记输出的目标目录。如果不指定，默认输出到 `/Users/fengyuhao/SecondBrain/200_Learning/` 下的相关课程目录。
+- `Target_Directory`: (可选) 笔记输出的目标目录。如果不指定，默认输出到 `<VAULT_ROOT>/200_Learning/` 下的相关课程目录（`<VAULT_ROOT>` 为用户的 Obsidian 知识库根目录）。
 
 ## B1 — 读取与解析 (Read & Parse)
 - 读取 `Source_File` 的原始内容，正确处理 mhtml 的 `Base64` 或 `quoted-printable` 编码分段。
@@ -38,21 +38,21 @@
 
   **B1a — 提取图片并获取原文字符数**：调用 skill 自带的提取脚本（已封装清空临时目录、封面识别、Slate 字符统计）：
   ```bash
-  python3 __SKILL_DIR__/scripts/extract_mhtml_images.py "<Source_File 的绝对路径>"
+  python3 $SKILL_DIR/scripts/extract_mhtml_images.py "<Source_File 的绝对路径>"
   ```
   脚本输出：
   - 图片清单：每行 `<文件名> | <COVER|CONTENT> | <字节数> | <原始URL> [可选标注]`，存放在 `/tmp/geektime_imgs/`。`CONTENT` 待视觉核查，`COVER` 直接跳过。
-  - 若某张 CONTENT 图的任意边 > 2000px，脚本会**自动原地缩放**至 ≤ 2000px（保持比例），并在输出行末尾追加 `[RESIZED WxH→W'xH']` 标注，确保后续 Read 工具视觉分析时不触发 Claude API many-image 尺寸限制。
+  - 若某张 CONTENT 图的任意边 > 2000px，脚本会**自动原地缩放**至 ≤ 2000px（保持比例），并在输出行末尾追加 `[RESIZED WxH→W'xH']` 标注，确保后续图像查看时不触发 API 尺寸限制。
   - **`[LIKELY_DECORATIVE]` 装饰图标记**：若 CONTENT 图同时满足"任意边 < 1500px"和"字节数 < 350KB"，脚本会追加此标注。这类图多为卡通插画、概念隐喻装饰，**文字信息密度极低**。视觉分析时应：
     - **先读同系列第 1 张**（如多张卡通厨师插画通常风格一致）
-    - 若确认是"标题 + 一行特性描述"形态的装饰图 → **其余同系列图可直接 base on 文件名跳过 Read，不再进入上下文**
+    - 若确认是"标题 + 一行特性描述"形态的装饰图 → **其余同系列图可直接 base on 文件名跳过查看，不再进入上下文**
     - 在笔记中**默认省略 `[!INFO] 类比示意`**——这些图的文字内容已被正文覆盖，[!INFO] 块只是冗余复述
     - 例外：若用户明确要求"逐图还原"，则按 B1c 正常处理
   - 末尾一行 `SLATE_CHARS: N`：原文正文纯字符数。**必须记录此 N 值**，Step 6 字数比例核查依赖它（笔记字符数应 ≥ N × 60%）。
 
   脚本源码见 `scripts/extract_mhtml_images.py`，可独立测试。
 
-  **B1b — 逐张视觉分析（Read 工具查看每张图片）**：对 B1a 提取的每张图，使用 Read 工具查看实际内容，记录：
+  **B1b — 逐张视觉分析（图像读取/查看每张图片）**：对 B1a 提取的每张图，使用图像读取能力查看实际内容，记录：
   - 图片类型（流程图 / 架构图 / 代码截图 / 配置截图 / 数据表格 / UI操作截图）
   - 图片中的**关键信息**：代码截图需记录实际代码内容；架构图需记录节点名称和关系；数据截图需记录关键数值
   - 在正文中的位置（对应哪段 Slate 文本之后）
@@ -73,7 +73,7 @@
   - **代码截图** → 将图中可读取的实际代码提炼为代码块（保留语言、关键注释），置于对应正文位置
   - **数据表格 / 参数截图** → 将截图中的数据以 Markdown 表格还原，保持原有行列结构
   - **UI 操作截图 / 配置界面** → 写 `[!INFO] 📷 图示：`，内容不少于 3 句话，说明截图展示的具体界面、操作步骤和关键结论
-  - **封面图**（Step 1a 已标注 `COVER`）→ 直接跳过，无需 Read 查看
+  - **封面图**（Step 1a 已标注 `COVER`）→ 直接跳过，无需查看
   - **禁止**在笔记中插入任何**外部图片 URL**（`![](https://...)`）或基于外部 URL 的 `<img>` 标签；HTML 卡片中的 `<div>/<span>` 不受此限。
 - **作者旁白块识别（条件性）**：仅当文章中**存在与正文视觉/结构显著区分的旁白块**（独立 CSS class、特殊引用框、带头像发言框、明确以"提示："/"小贴士："等前缀引出的独立段落）时才识别。**整篇都是第一人称叙述但无显著区分**的文章（极客时间专栏多为此类），M=0，后续 `## [作者名]说` 章节直接跳过。识别到的旁白块总数记为 M。
 - **🔑 章节级标题判定（关键，不可跳过）**：极客时间专栏中，**章节级标题既可能是 H1，也可能是 H2**（不同作者/编辑团队习惯不同），不能机械假设为 H2。判定规则：
@@ -235,7 +235,7 @@ course: "[课程名称]"
 tags:
   - geektime
   - [技术领域标签，小写+连字符，如 golang / distributed-system / database]
-date: [通过 Bash 执行 `date +%Y-%m-%d` 获取的当前日期，格式 YYYY-MM-DD]
+date: [通过终端执行 `date +%Y-%m-%d` 获取的当前日期，格式 YYYY-MM-DD]
 source: "[原始mhtml文件名]"
 ---
 ```
@@ -272,197 +272,47 @@ source: "[原始mhtml文件名]"
   - 讲次编号：从文章标题前缀提取（如 `01`、`09`、`23`）；无数字编号时保留文字前缀（如 `开篇词`、`热点速递`）。
   - 简短主题：4-8 个汉字，概括文章核心，不含特殊字符。
   - 示例：`01-你是架构师.md`、`开篇词-以Claude-Code造简版Dify.md`
-- **目标目录推导（极客时间课程统一收纳在 `260_Courses` 下）**：若未指定 `Target_Directory`，按以下步骤推导目录：
-  1. **基础路径**：`/Users/fengyuhao/SecondBrain/200_Learning/260_Courses/`
+- **目标目录推导（极客时间课程统一收纳在 `260_Courses` 下）**：若未指定 `Target_Directory`，按以下步骤推导目录（`<VAULT_ROOT>` 为用户的 Obsidian 知识库根目录，未配置时向用户确认）：
+  1. **基础路径**：`<VAULT_ROOT>/200_Learning/260_Courses/`
   2. **扫描已有课程目录**：用 **glob 遍历**确认现有的 `260X_GeekTime_*` 编号序列（已存在：2601 / 2602 / 2603 / 2604 / 2605 / …）：
      ```bash
-     for d in /Users/fengyuhao/SecondBrain/200_Learning/260_Courses/260*_GeekTime_*/; do basename "$d"; done
+     for d in <VAULT_ROOT>/200_Learning/260_Courses/260*_GeekTime_*/; do basename "$d"; done
      ```
-     ⚠️ **不要用 `ls … | grep '^260…'`**：用户环境中 `ls` 被别名为带图标的工具（每个名字前注入一个图标字形），会破坏 `^260` 行首锚点导致 grep **漏掉全部已有目录、错误地从 2601 重新开始**。glob 直接由 shell 展开，不经过 `ls` 别名，最稳。取序列中**最大编号 + 1** 作为新课程编号。
+     ⚠️ **不要用 `ls … | grep '^260…'`**：部分终端环境下 `ls` 可能被别名为带图标的工具（每个名字前注入图标字形），会破坏 `^260` 行首锚点导致 grep 漏检。glob 直接由 shell 展开，最稳。取序列中**最大编号 + 1** 作为新课程编号。
   3. **判断是否新课程**：根据课程名（如"AI 重塑测试开发系统实践"），尝试在已有目录中找到匹配（如 `2604_GeekTime_AI_Reshaping_Test_Engineering`）；找到则复用，否则**取下一个未占用的编号**（如 2604）并创建新目录。
-  4. **命名约定**：`260<N>_GeekTime_<EnglishCamelOrSnake>`。`<EnglishCamelOrSnake>` 是课程名的英文意译（不是音译，不是拼音），用下划线连接单词，首字母大写。例：
-     - "Claude Code 企业级全链路开发实战" → `2603_GeekTime_Claude_Code_Enterprise_Level_End_to_End`
-     - "AI 重塑测试开发系统实践" → `2604_GeekTime_AI_Reshaping_Test_Engineering`
-     - "多 Agent 设计工程" → `2602_GeekTime_Multi_Agent_Design_Engineering`
+  4. **命名约定**：`260<N>_GeekTime_<EnglishCamelOrSnake>`。`<EnglishCamelOrSnake>` 是课程名的英文意译（不是音译，不是拼音），用下划线连接单词，首字母大写。
   5. **目录不存在时先用 `mkdir -p` 创建**。
 
-  ❌ **禁止**：直接在 `200_Learning/` 根目录创建中文目录（如 `Claude-Code-企业级全链路开发实战`）——这会破坏现有 `260_Courses/` 收纳体系。
-- **🚨 分段写入（必须严格遵守，禁止一次性写入全文）**：笔记正文通常超过 5000 字，若一次性生成全部内容，单次 LLM API 响应时间会超过 120 秒，触发 Cloudflare 代理层 524 超时错误。**必须按章节拆分为多步写入**，将每步生成量控制在约 800-1200 字以内。
+  ❌ **禁止**：直接在 `200_Learning/` 根目录创建中文目录——这会破坏现有 `260_Courses/` 收纳体系。
+- **🚨 分段写入（必须严格遵守，禁止一次性写入全文）**：笔记正文通常超过 5000 字，一次性生成全文易触发网关超时。**必须按章节拆分为多步写入**，将每步生成量控制在约 800-1200 字以内。
 
   **分步写入流程**：
 
-  **第 1 步 — 用 Write 工具创建文件**（仅含 Frontmatter + `## 关键概念` 章节）：
-  使用 Write 工具写入文件，内容只到 `## 关键概念` 章节结尾的 `---` 分隔线为止（**不要写后续章节**）。
+  **第 1 步 — 创建主文件**（仅含 Frontmatter + `## 关键概念` 章节）：
+  用文件写入工具创建目标文件，内容只到 `## 关键概念` 章节结尾的 `---` 分隔线为止（**不要写后续章节**）。
 
   **第 2 步起 — 每个后续 `##` 章节单独追加**：
-  对每个后续章节，先将章节内容写入临时文件，再用 Bash 追加到主文件：
-  ```bash
-  # 将上一步 Write 工具写好的章节临时文件追加到主文件
-  cat /tmp/geektime_section.md >> /path/to/target.md && rm /tmp/geektime_section.md
-  ```
-  具体做法：
-  1. 用 Write 工具将当前章节内容写到 `/tmp/geektime_section.md`（临时文件，内容**直接从 `\n\n## 章节名` 开始**，**不要在开头加 `---`**——上一节已以 `---` 结尾，重复追加会产生双横线）
-  2. 执行 Bash：`cat /tmp/geektime_section.md >> <TARGET_FILE> && rm /tmp/geektime_section.md`
+  1. 将当前章节内容写入临时文件 `/tmp/geektime_section.md`（内容**直接从 `\n\n## 章节名` 开始**，**不要在开头加 `---`**——上一节已以 `---` 结尾，重复追加会产生双横线）
+  2. 执行终端命令：`cat /tmp/geektime_section.md >> <TARGET_FILE> && rm /tmp/geektime_section.md`
   3. 对下一章节重复此步骤
 
-  **推荐分段节点**（每步一个 Write + 一条 Bash cat >>）：
+  **推荐分段节点**：
   | 步骤 | 内容 | 写入方式 |
   |---|---|---|
-  | 1 | Frontmatter + `## 关键概念` | Write 工具（创建文件） |
-  | 2 | `## 原理解析`（含所有 `###` 子节） | Write 临时文件 → cat >> 追加 |
-  | 3 | `## 代码示例` | Write 临时文件 → cat >> 追加 |
-  | 4 | `## 最佳实践 & 避坑指南` | Write 临时文件 → cat >> 追加 |
-  | 5 | `## 作者金句` + `## [作者名]说`（若有） | Write 临时文件 → cat >> 追加 |
-  | 6 | `## 思考题` | Write 临时文件 → cat >> 追加 |
-  | 7 | `## 总结`（含 mindmap） | Write 临时文件 → cat >> 追加 |
+  | 1 | Frontmatter + `## 关键概念` | 创建主文件 |
+  | 2 | `## 原理解析`（含所有 `###` 子节） | 写临时文件 → `cat >>` 追加 |
+  | 3 | `## 代码示例` | 写临时文件 → `cat >>` 追加 |
+  | 4 | `## 最佳实践 & 避坑指南` | 写临时文件 → `cat >>` 追加 |
+  | 5 | `## 作者金句` + `## [作者名]说`（若有） | 写临时文件 → `cat >>` 追加 |
+  | 6 | `## 思考题` | 写临时文件 → `cat >>` 追加 |
+  | 7 | `## 总结`（含 mindmap） | 写临时文件 → `cat >>` 追加 |
 
-  > **章节过长时**（如 `## 原理解析` 有 5 个以上 `###` 子节），可再拆为 2 步（每步写 2-3 个 `###` 子节），保证单步生成内容 ≤ 1200 字。
+  > **章节过长时**（如 `## 原理解析` 有 5 个以上 `###` 子节），可再拆为 2 步（每步写 2-3 个 `###` 子节），保证单步生成内容 ≤ 1200 字。`## 总结` 的 `mindmap` 必须单独作为最后一步写入。
 
-  > **`## 总结` 的 mindmap**：mindmap 图表内容复杂、生成耗时较长，必须单独作为最后一步写入，不要与其他章节合并。
-
-- 所有章节追加完成后**不要在对话框中打印笔记正文**（避免冗余刷屏），但**必须继续执行 B6 的回读核查并输出 checklist 与完成报告**。
+- 所有章节追加完成后**不要在对话框中打印笔记正文**（避免冗余刷屏），必须继续执行 B6 的后置核查并输出 checklist 与完成报告。
 
 ## B6 — 后置质量核查 (Post-Write Verification)
 
-命令用法、脚本原理与错误码含义见 [verification.md](verification.md)。占位符替换：`<FILE>` = 笔记绝对路径；
-`<SOURCE_MHTML>` = 原始 .mhtml 绝对路径；`<TYPE>` = B1 判定的文档类型（`technical` 或 `conceptual`）；
-`__SKILL_DIR__` = 本 skill 目录。
+通过 `$SKILL_DIR/scripts/verify_content.py`、`check_mermaid.py` 与分段回读命令完成核查，禁止把成稿全文整体读入上下文。
 
-**通过 Bash 命令核查，禁止用 Read 工具整体回读大文件**（文件全文重新进入上下文，叠加前面的 mhtml 原文 + 图片 base64 数据，会直接触发请求体超限错误）。
-
-```bash
-# 核查 1：文件存在且有实质内容（字符数 > 1000）
-wc -m <FILE>
-
-# 核查 8 & 11：内容完整性机械核查（见 verification.md）
-python3 __SKILL_DIR__/scripts/verify_content.py "<SOURCE_MHTML>" <FILE> --type <TYPE>
-
-# 核查 2：Frontmatter 字段（期望输出 5 行，覆盖 title/course/tags/date/source）
-grep -E "^(title|course|tags|date|source):" <FILE>
-# 核查 2b：tags 列表非空（期望输出 ≥ 2，至少 geektime + 1 个领域标签）
-awk '/^tags:/{flag=1; next} flag && /^[^[:space:]-]/ {flag=0} flag && /^[[:space:]]*-/{count++} END{print count+0}' <FILE>
-
-# 核查 3：章节级标题列表（对照 B1 覆盖清单逐一确认）
-grep "^## " <FILE>
-
-# 核查 4：可视化块计数
-grep -c '```mermaid' <FILE>
-grep -c 'mindmap' <FILE>
-grep -cE 'display:(grid|flex)' <FILE>
-# 核查 4b：mindmap 栅栏必须是 ```mermaid，不能是 ```mindmap（期望输出 0）
-grep -c '```mindmap' <FILE>
-
-# 核查 6：思考题（原文有思考题时期望 ≥ 1）
-grep -c '\[!QUESTION\]' <FILE>
-
-# 核查 7：外部资源污染（三项期望均为 0）
-grep -c '!\[\](https://' <FILE>
-grep -cF '<img src="http' <FILE>
-grep -c '<style>' <FILE>
-
-# 核查 9：Mermaid 节点内 \n 换行（期望为 0；Mermaid 不渲染 \n，必须用 <br/>）
-python3 -c "
-import re
-content = open('<FILE>').read()
-blocks = re.findall(r'\`\`\`mermaid\n(.*?)\`\`\`', content, re.DOTALL)
-count = sum(1 for b in blocks for line in b.split('\n') if r'\n' in line)
-print(count)
-"
-
-# 核查 12：</div> 后缺空行直接跟 > callout/引用块（期望输出 OK）
-python3 -c "
-content = open('<FILE>').read()
-lines = content.split('\n')
-violations = []
-for i in range(len(lines) - 1):
-    if lines[i].rstrip().endswith('</div>') and lines[i+1].strip().startswith('>'):
-        violations.append(i + 2)
-print('VIOLATIONS at lines:', violations) if violations else print('OK')
-"
-
-# 核查 10：mindmap 结构合法性（单 root + 缩进一致；期望输出 OK）
-python3 -c "
-import re
-content = open('<FILE>').read()
-blocks = re.findall(r'\`\`\`mermaid\n(.*?)\`\`\`', content, re.DOTALL)
-errs = []
-for b in blocks:
-    lines = [l for l in b.split('\n') if l.strip()]
-    if not lines or lines[0].strip() != 'mindmap':
-        continue
-    body = lines[1:]
-    if not body:
-        continue
-    indents = [len(l) - len(l.lstrip()) for l in body]
-    min_indent = min(indents)
-    if min_indent == 0:
-        errs.append('root 未缩进（与 mindmap 关键字同级）')
-    roots = [i for i, ind in enumerate(indents) if ind == min_indent]
-    if len(roots) > 1:
-        errs.append(f'检测到 {len(roots)} 个 root 层节点（应只有 1 个）: ' + ', '.join(body[i].strip() for i in roots))
-print('OK' if not errs else 'MINDMAP ERRORS: ' + ' | '.join(errs))
-"
-```
-
-基于以上命令输出结果执行以下 12 项核查，以 checklist 形式输出结果：
-
-| # | 核查项 | 通过标准 |
-|---|---|---|
-| 1 | 文件存在且有实质内容 | 文件可读，字符数 > 1000 |
-| 2 | Frontmatter 完整 | 包含 title / course / tags / date / source 五个字段；`tags` 列表至少含 2 项（geektime + 领域标签） |
-| 3 | 章节级覆盖无遗漏 | 对照 B1 的章节级覆盖清单，原文每个有效章节级标题在笔记中有对应章节；**扁平叙述型文章**则核对 B1 识别的每个「逻辑主题块」是否已归入笔记某个 `##`/`###` 节（而非核对字面标题） |
-| 4 | 可视化块充分 | ① 至少 2 个可视化块（Mermaid + HTML 卡片任意组合），且总结章节必须含 1 个 `mindmap`；② Mermaid 不出现单字母显示标签（节点 ID 可字母但 `[...]` 内显示文字必须有意义）；③ 有方向的 graph 箭头中至少 80% 带 `\|文字\|` 关系说明；④ **若**使用 HTML 卡片，必须用 [visualization.md](visualization.md) 的两种模板之一，包含 emoji 图标 + 配色板（`conceptual` 类允许 2 个可视化块均为 Mermaid、不强制出现 HTML 卡片，见 B3 可视化数量下限） |
-| 5 | HTML 卡片块内无空行 | 用 `grep -Pzo '<div[^>]*style="[^"]*display:(grid\|flex)[^"]*"[^>]*>[\s\S]*?</div>'` 抽取每个卡片容器后，**容器内不得有 `\n\s*\n`**（连续两个换行）。**这是 HTML 卡片能否正确渲染的硬条件**——失败则 Obsidian 会把子 `<div>` 包进 `<p>`，破坏 grid/flex |
-| 6 | 思考题处理正确 | 原文有思考题 → 笔记中有 `[!QUESTION]` 和折叠参考答案；原文无 → 该项自动通过 |
-| 7 | 无外部资源污染 | 笔记中不含 `![](https://`、`<img src="http`、外部 `<style>` 标签或外部脚本引用；HTML 卡片的 inline `<div>/<span>` 不违反此规则 |
-| 8 | 散文未过度压缩 | `verify_content.py` 输出的 `RATIO` 行为 **PASS**（剥离 HTML/Mermaid 标记后的纯散文字符 ≥ SLATE_CHARS × 阈值；technical 60% / conceptual 80%）。⚠️ 不再用 `wc -m` 整篇字符数判断——那会被可视化标记撑高而虚假达标 |
-| 9 | Mermaid 节点无 `\n` 换行 | 所有 mermaid 代码块内的节点标签不含 `\n` 转义符（期望核查命令输出 `0`）；换行必须用 `<br/>` |
-| 10 | mindmap 结构合法 | ① 栅栏是 ` ```mermaid ` 而非 ` ```mindmap `（核查 4b 输出 `0`）；② 核查 10 输出 `OK`——root 已缩进且只有一个 root 层节点，缩进逐层一致。这是 mindmap 能否在 Obsidian 渲染的硬条件，失败则报 "There can be only one root" 等错误 |
-| 11 | 关键内容元素无丢失 | `verify_content.py` 的"关键数字核查"无 `[MISSING]`、"长顿号枚举核查"无 `[FLAG]`；若有，回原文确认确属遗漏的须补回（对照 B1 的"关键内容元素清单"）。脚本只抓离散 token 丢失，**"N个X 结构提到但未展开"仍需人工对照 B2 散文规则判断** |
-| 12 | HTML 卡片 `</div>` 后有空行 | 核查 12 输出 `OK`——HTML 卡片结束的 `</div>` 与后续 `>` callout/引用块之间均有空行（无空行会导致 callout 以纯文本展示） |
-
-**HTML 卡片空行检查的简化命令**（可直接复制执行）：
-```bash
-# 替换 <FILE> 为笔记绝对路径；若有任何输出，说明卡片内存在空行，需修复
-python3 -c "
-import re, sys
-content = open('<FILE>').read()
-pattern = re.compile(r'<div[^>]*style=\"[^\"]*display:(grid|flex)[^\"]*\"[^>]*>(.*?)</div>\s*(?=<div|\n##|\n---|\Z)', re.DOTALL)
-violations = []
-for m in pattern.finditer(content):
-    block = m.group(0)
-    if re.search(r'\n\s*\n', block):
-        violations.append(content[:m.start()].count(chr(10))+1)
-print('VIOLATIONS at lines:', violations) if violations else print('OK')
-"
-```
-
-**输出格式**（写在完成报告之前）：
-```
-## 质量核查结果
-- [x] 文件存在且有实质内容（xxxx 字符）
-- [x] Frontmatter 完整（tags 列表 N 项）
-- [x] 章节级覆盖无遗漏（原文章节级 = H1/H2，共 N 个，笔记已覆盖 N 个）
-- [x] 可视化块充分（Mermaid N 个 + HTML 卡片 M 个，含 mindmap）
-- [x] HTML 卡片块内无空行
-- [x] 思考题处理正确
-- [x] 无外部资源污染
-- [ ] 散文未过度压缩 ⚠️ verify_content.py RATIO=xx.x% < 阈值（type=conceptual/80%），FAIL
-- [x] Mermaid 节点无 \n 换行
-- [x] mindmap 结构合法（栅栏=mermaid，单 root，缩进一致）
-- [x] 关键内容元素无丢失（数字 0 处 MISSING，长枚举 0 处 FLAG）
-- [x] HTML 卡片 </div> 后有空行（核查 12 输出 OK）
-```
-
-**核查失败处理**：
-- **1-2 项未通过**：在报告中标出 ⚠️，说明具体原因，提示用户可手动补充
-- **3 项及以上未通过**：标出 ❌ 并提示"建议重新处理此文件"，列出所有失败项
-
-**完成报告**：核查 checklist 输出后，紧跟一段简短报告，包含：文章标题 & 课程名、文件完整路径、Mermaid 图表数量及类型、思考题状态。
-
-## 📜 输出规范与约束 (Rules & Constraints)
-- **语言**：笔记内容必须使用中文（代码、技术术语、专有名词除外）。
-- **准确性**：严禁捏造文章中不存在的概念，保持技术严谨性。对于**路径、配置项名称、环境变量、数字参数**等技术细节，必须与原文完全一致，不得凭印象补全或合并相似内容（如两个不同路径不能合并为同一个）。**原文的强调性副词/限定语**（如"最重要""最常用""极其关键""必须""绝不"）在提炼时应保留其语气强度，不要弱化（如把"最重要"改写成"较基础"会改变作者的判断），也不要凭空拔高。
-- **内容深度**：笔记字数不少于原文核心内容的 60%，不允许过度压缩导致关键细节丢失。
-- **思考题处理**：若文章含"思考题"H2（正式课程讲次通常有），必须完整保留并附参考答案；若文章无思考题（开篇词、热点速递等特殊讲次），跳过该章节，不强制。
-- **示例代码语言偏好（重要）**：当原文未指定语言、或在回答后续问题时需要**自创**代码示例（包括思考题参考答案、最佳实践演示、对比示例等），**必须**使用 **Java** 或 **Python**，**不得使用 Go**。理由：用户日常开发栈为 Java + Python，Go 示例无助于其落地理解。例外情况：① 原文本身就是 Go 代码 → 完整保留原文 Go 代码不翻译；② 原文明确讨论 Go 生态特性（如 goroutine、channel）→ 保留 Go 示例并补一段 Java/Python 的等价实现作对照。
+完整核查脚本、12 项自检清单、输出报告格式、失败处理规则与语言/代码偏好约束见 [extract-mhtml-checklist.md](extract-mhtml-checklist.md)，通用脚本原理见 [verification.md](verification.md)。

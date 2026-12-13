@@ -24,7 +24,7 @@
 
 **推荐默认（适用所有文档类型，成稿仍为单篇 md）：**
 ```bash
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_docx.py \
+python3 $SKILL_DIR/scripts/extract_docx.py \
   "/path/to/document.docx"
 ```
 
@@ -32,7 +32,7 @@ source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_docx.py \
 
 **极小文档（总 section ≤ 90）可选 `--no-split`**，省掉多个 chapter 文件：
 ```bash
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_docx.py \
+python3 $SKILL_DIR/scripts/extract_docx.py \
   "/path/to/document.docx" --no-split
 ```
 
@@ -61,16 +61,16 @@ count** — you'll process exactly that many files.
 
 ```bash
 # 目录模式：按文件名中所有数字自然排序（"第2节"排在"第10节"前面；"03-01"…"03-12"按真实序号排）
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_batch.py \
+python3 $SKILL_DIR/scripts/extract_batch.py \
   "/path/to/资料目录" --pattern "*.pdf" --title "Week1 导论"
 
 # 大批量预习/训练营目录先列出序号，再按课程模块切片提取（1-based 闭区间）
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_batch.py "/path/to/资料目录" --list
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_batch.py \
+python3 $SKILL_DIR/scripts/extract_batch.py "/path/to/资料目录" --list
+python3 $SKILL_DIR/scripts/extract_batch.py \
   "/path/to/资料目录" --slice 1-8 --title "00-1 模块一" --output-dir /tmp/doc_notes_m1
 
 # 显式文件列表模式：按给定顺序合并，不重新排序
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_batch.py \
+python3 $SKILL_DIR/scripts/extract_batch.py \
   file1.pdf file2.pdf file3.docx --title "Week1 导论"
 ```
 
@@ -164,7 +164,8 @@ Output structure — 两种模式：
 >   旁注写清新版写法，而不是把正文改写成新版。
 
 > 🚨 **判定结果必须显式输出**（后续步骤强依赖此结论，不输出视为未完成本步）：
-> ```
+>
+> > ```
 > 文档类型判定：technical / technical·课程项目型 / conceptual
 > 理由：[1-2 句，说明判定依据]
 > A5 版本重对齐：执行（正文改写）/ 执行（旁注模式）/ 跳过（原因：XXX）
@@ -173,7 +174,7 @@ Output structure — 两种模式：
 ## A3 — Upload images
 
 ```bash
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/upload_oss.py \
+python3 $SKILL_DIR/scripts/upload_oss.py \
   /tmp/doc_notes_<name>/images/
 ```
 
@@ -186,7 +187,7 @@ safe to re-run, no duplicate uploads).
 and a code-likelihood score per image:
 
 ```bash
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/ocr_image.py \
+python3 $SKILL_DIR/scripts/ocr_image.py \
   /tmp/doc_notes_<name>/images/ --json
 ```
 
@@ -233,14 +234,14 @@ base64 from context and prevents request-body overflow.
 
 **执行时，必须按顺序完成以下三步，再进入 A6/A7（未完成不得推进）：**
 1. 打印在文档中找到的原始版本（如 "Flink 1.15.3"）
-2. 用当前环境的联网搜索工具搜索最新稳定版，用网页抓取工具拉取官方功能文档页面（非 release notes；如 Claude Code 的 `WebSearch`/`WebFetch`、Antigravity 的 `search_web`、Pi 的 web-access 扩展或等价工具；无内置抓取工具时直接走下方 `curl` 降级链）——打印所用的官方文档 URL，至少覆盖本文档的主要章节
+2. 用当前客户端的联网搜索/网页抓取能力检索最新稳定版并拉取官方功能文档页面（非 release notes；若无内置网页抓取能力，则直接使用下方 `curl -sL` 降级链）——打印所用的官方文档 URL，至少覆盖本文档的主要章节
 3. 打印 re-baseline map（格式：`旧 → 新`，至少列出 5 条 API/配置/术语/推荐做法变更；若版本差异确实极小需附说明）
 
 > **不执行上述三步就进入 A6 = 只做了格式转换，未做版本对齐，输出视为不合格。**
 
 **官方文档抓取失败时的降级链（按顺序尝试，每一步都要把结果打印出来）：**
 
-联网搜索/网页抓取工具（`WebSearch`/`WebFetch` 等）可能因模型路由、环境未配置联网扩展、域名安全限制、超时或 403/404 而失败（如部分站点或代理网关偶发拦截）。
+联网搜索/网页抓取在部分环境可能因代理、未配置扩展、域名限制、超时或 403/404 而失败。
 遇到失败不能直接放弃，要依次尝试：
 
 1. **换同站其它入口 / 官方包注册表**：
@@ -248,46 +249,19 @@ base64 from context and prevents request-body overflow.
    - **包注册表官方 JSON API（锁定最新稳定版本号）**：PyPI `curl -sL https://pypi.org/pypi/<pkg>/json`（读 `info.version` / `info.requires_python`）、npm `curl -sL https://registry.npmjs.org/<pkg>/latest`；
    - 官方 reference 的另一个版本路径或 `llms.txt`（如 `https://docs.astral.sh/uv/llms.txt`）。
 2. **Bash `curl -sL`** 拉官方文档页面（加 `-A "Mozilla/5.0"`），再用 `python3` 去掉 HTML 标签后阅读相关段落。
-3. **联网搜索（如 `WebSearch`）结果摘要**：只用来**确认最新版本号**，**不能**拿它当 API 细节的依据。
+3. **联网搜索结果摘要**：只用来**确认最新版本号**，**不能**拿它当 API 细节的依据。
 4. **以上都失败**：如实标为"**版本重对齐未完成**"，然后：
    - 正文保持原文版本的写法，在文首加 `[!WARNING]`，写明原文基于的版本、当前稳定版本号（如果第 3 步拿到了）、
      未能核对的 API 清单（列出具体类和方法），以及"落地前请按锁定版本核对"；
    - **绝不**凭记忆写出"新版 API"；
    - A7f 的 checklist 里这一项标为 `⚠️ 未完成`，并写明失败的 URL 和原因。
 
-**旁注模式（A2 判定为"课程项目型 technical"时使用）**：上面三步照做，但 A6 的写法不同：
-- 正文保留课程原代码；
-- 只在用到框架 API 的地方（如 Spring AI 的 `ChatModel.call`、工具注解）加 `[!WARNING]- 当前稳定版 X.Y 写法` 的折叠旁注；
-- re-baseline map 照常打印，作为旁注的依据。
-
-**The latest stable version is the PRIMARY teaching baseline — not the doc's old version.**
-The notes explain every concept, term, API, config, and recommended practice as it works in
-the *current* stable release. The source doc's version survives only as **migration hints**
-for a reader who might still meet old code. This is a re-write to the new version, not a set
-of warnings bolted onto the old narrative.
-
-1. **Find the doc's version** in the manifest text (e.g. "Flink 1.15", "flink-1.15.3").
-2. **Pin the latest stable version**: use the available web search and web fetch tools (e.g., `WebSearch`/`WebFetch`, `search_web`, Pi web extension, or `curl` fallback) to read the **official current
-   docs** (the actual feature pages, not just release notes) for the features each chapter
-   covers. You are rewriting *to* this version, so you must read how today's docs actually
-   present these features — never rely on memory, never invent APIs/behavior/defaults.
-3. **Build a re-baseline map** per feature: old → current for API names, class/method names,
-   config keys, **terminology**, changed defaults, removed/added mechanisms — plus the
-   current *recommended* approach (which may differ from both the old way and the minimal new
-   API). If the new version deprecated a mechanism and recommends a different one, the
-   recommended one is what the chapter teaches as its main line.
-4. This map drives A6: the body is written in the latest version's voice; the old version
-   appears only as `[!WARNING]`-flagged migration notes. Genuinely new features the doc never
-   covered may be added as brief `[!INFO]` notes where relevant.
-
-> Skip this entire re-baseline only when invoked with `--no-version-update`, which keeps the
-> notes faithful to the doc's original version. Re-baseline 写法范式（latest-first vs
-> old-anchored 的对比示例）见本文件末尾的 "Version Re-baseline Patterns"。
+**执行规则**：正文以**当前最新稳定版**为主线重写（概念/API/配置/术语/推荐做法均按官方当前文档，绝不凭记忆臆造）；原文档旧版写法仅作为折叠的 `[!WARNING]- 旧版（X.Y）写法` 迁移提示保留（**旁注模式**例外：课程项目型正文保留课程原代码，仅在框架 API 处加折叠 `[!WARNING]` 旁注）。Re-baseline 写法范式（latest-first vs old-anchored）见 [extract-docx-pdf-reference.md](extract-docx-pdf-reference.md#version-re-baseline-patterns-latest-first)。
 
 ## A5b — Find where diagrams help
 
 ```bash
-python3 __SKILL_DIR__/scripts/suggest_diagrams.py \
+python3 $SKILL_DIR/scripts/suggest_diagrams.py \
   /tmp/doc_notes_<name>/chapter_NN.json
 ```
 
@@ -350,24 +324,8 @@ version is never the main subject — the current stable release is.
 > - A2 判定为**课程项目型 technical** 时，走 A5 的旁注模式：课程代码原样保留，新版差异只写在折叠的 `[!WARNING]` 里，下面几条"按新版改写"的要求不适用于项目自有代码；
 > - A5 **降级失败**（版本重对齐未完成）时同理：保留原文写法，只加文首警告。
 
-- **Concepts, terminology, recommended practice** follow today's official docs. If the new
-  version deprecated a mechanism and recommends another, teach the **new mechanism as the
-  main line** — don't explain the old mechanism then bolt on a warning.
-- **Code / config / class & method names** are the current version's. Write the current API
-  as the primary example; do **not** paste the doc's old API verbatim and merely warn after.
-- **Old version → migration note only**: where a reader might still meet old code, add a
-  short, ideally collapsible `[!WARNING]- 旧版（X.Y）写法` note saying what it was and why it
-  changed. Keep it secondary to the main narrative.
-- Merge paragraphs by theme, insert Mermaid/code/tables/callouts, embed image URLs from
-  `url_mapping.json`. **One section per Edit**, in order.
-- **换行**：全文任何位置（Mermaid 节点、表格单元格、callout、正文）一律用 `<br/>` 换行，绝不使用 `\n`（见 SKILL.md 顶部全局换行规则）。
-- **`truncated: true` 的块（原文被版面或单元格截断）**：如 webhook payload 表里只剩 `{"msgtype":"text","`。
-  - **能补全的**（有公开约定、官方文档，或同文其它位置有完整版）：可以补，但必须紧跟一个
-    `[!NOTE] 原文截断说明`，写明哪些部分是补全的、依据是什么，并提示"字段以官方文档为准"；
-  - **补不了的**：照原样保留截断内容，并标注"（原文截断）"；
-  - **绝不**悄悄补全、当作原文呈现。
-- **原文交付物/验收项分散在各处时**（讲义常见：交付物、验收 harness、拆解锚点等散落在不同页），
-  可以在每个 H2 末尾归拢成一个 `[!NOTE] 本节交付物` callout，但每一项都要保留。
+- **章节级（A1）**：若需在知识库新建目录须先征得用户确认；命中同系列目录（如 `01-第一周-…`）时对齐其命名、frontmatter 与 callout 风格；正文超过 5 MB 或 >15 讲 / >1,500 sections 时再拆分为多篇 + `00-索引.md`。
+- **行文与结构（A6）**：正文始终采用当前最新稳定版写法（课程项目型用旁注模式、降级失败保留原文+WARNING），旧版写法放在折叠 `[!WARNING]- 旧版（X.Y）写法`；按主题合并段落，严禁使用 `\n` 换行（一律 `<br/>`）；对 `truncated: true` 条目可基于官方文档补全并加 `[!NOTE] 原文截断说明`，不可补全则保留原文并标注"（原文截断）"。
 
 **代码语言转换规则（Scala → Java）**
 
@@ -379,9 +337,10 @@ version is never the main subject — the current stable release is.
 ```
 
 > [!NOTE]- Scala 原版
-> ```scala
-> // ② 折叠：保留原文档的 Scala 代码
-> ```
+>
+> > ```scala
+> > // ② 折叠：保留原文档的 Scala 代码
+> > ```
 ```
 
 > 若源文档语言标注为 `scala/java`、或同时提供两版，以 Java 版为主，Scala 版折叠。
@@ -405,7 +364,7 @@ version is never the main subject — the current stable release is.
 
 > ⚠️ **版本对齐（与 A5 联动）**：Python 代码同样基于**最新稳定版**的 Python SDK
 > （如 PyFlink 当前版、PySpark 当前版）——不是对旧 Java 代码的逐行翻译，而是最新 Python 推荐写法。
-> 需要时用 `WebSearch` 确认 Python SDK 的当前 API，不要凭记忆写旧接口。
+> 需要时用联网检索或官方文档抓取确认 Python SDK 的当前 API，不要凭记忆写旧接口。
 
 **跳过条件**（不加 Python 块）：
 - 单行 CLI 命令或环境检查（如 `ollama -v`、`mvn --version`）
@@ -476,7 +435,7 @@ ls "<out_dir>"; grep -rl "\[\[<上一篇文件名>" "<知识库根>" | head
 
 **A7b — 内容守恒机械核验（必做，直击"整理后内容会不会丢失"）**：
 ```bash
-python3 __SKILL_DIR__/scripts/verify_content.py \
+python3 $SKILL_DIR/scripts/verify_content.py \
   /tmp/doc_notes_<name>/manifest.json  <笔记.md 或笔记目录>  --type <technical|conceptual>
 ```
 用法与输出解读见 [verification.md](verification.md#verify_contentpy)。
@@ -484,7 +443,7 @@ python3 __SKILL_DIR__/scripts/verify_content.py \
 **A7c — Mermaid 语法检查（必做）**：
 
 ```bash
-python3 __SKILL_DIR__/scripts/check_mermaid.py <笔记.md 或笔记目录>
+python3 $SKILL_DIR/scripts/check_mermaid.py <笔记.md 或笔记目录>
 ```
 
 错误码含义见 [verification.md](verification.md#check_mermaidpy)。
@@ -500,7 +459,7 @@ done
 **A7e — 成稿外链可达性核验（必做，直击"图片无法显示"）**：
 ```bash
 # 仅报告；发现不可达的 OSS 图，加 --images-dir 自动重传修复后复检
-python3 __SKILL_DIR__/scripts/check_links.py <笔记.md 或笔记目录> \
+python3 $SKILL_DIR/scripts/check_links.py <笔记.md 或笔记目录> \
   --images-dir /tmp/doc_notes_<name>/images
 ```
 - 扫成稿 MD 里**真正引用的**所有 http(s) 图片/链接 URL，逐个 HTTP 回读，确认能正常展示。
@@ -526,222 +485,10 @@ python3 __SKILL_DIR__/scripts/check_links.py <笔记.md 或笔记目录> \
 摘要：output dir、files created、图片处理统计（嵌入 / 重绘 Mermaid / 转 LaTeX / 转卡片）、
 Mermaid 数量、版本差异（technical）或"概念类已跳过版本重对齐"（conceptual）、思考题数量。
 
-## Arguments (extract_docx.py)
-
-| Arg | Default | Description |
-|---|---|---|
-| `doc_path` | — | Absolute path to `.docx` / `.doc` / `.pdf` |
-| `--output-dir` | `/tmp/doc_notes_<name>` | Override extraction output dir |
-| `--max-img-px` | 2000 | Resize images larger than this (any side) |
-| `--split-level` | `auto` | Chapter split level: `auto` / `2` / `3` |
-| `--no-split` | off | 全部内容写入单个 `chapter_01.json`。**仅限总 section ≤ 90 的小文档**；它只影响提取分块，与成稿是否单篇 md 无关（超过 90 时脚本打 `[WARN]`）。 |
-| `--min-sections` | 15 | Merge small same-parent chapters below this size (0 disables) |
-
-## Arguments (extract_batch.py — A0b)
-
-| Arg | Default | Description |
-|---|---|---|
-| `paths` | — | A directory (glob-scanned) **or** an explicit list of files (merged in the exact order given) |
-| `--pattern` | match `.pdf`/`.docx`/`.doc` | Glob pattern, only used in directory mode |
-| `--title` | dir name / first file's stem | Title of the merged document |
-| `--title-from` | `filename` | 每个文件的 H2 章节标题来源：`filename`（默认）/ `heading`（用文档内 H1）/ `auto`（文件名含"第N节/讲/课"时用文件名，否则用 H1） |
-| `--output-dir` | `/tmp/doc_notes_<title>` | Override extraction output dir |
-| `--max-img-px` | 2000 | Same as `extract_docx.py` |
-| `--split-level` | `auto` | Same as `extract_docx.py` |
-| `--no-split` | off | Same as `extract_docx.py` |
-| `--min-sections` | 15 | Same as `extract_docx.py` |
-
-输出的 `manifest.json` / `chapter_NN.json` 与 `extract_docx.py` 单文件模式**同构**——每个源文件是一个
-H2 章节，其余字段/结构完全一致，因此 A1 之后的流程无需区分来源。
-
-## How chapters are split (one file per top-level chapter)
-
-**默认（推荐）：按 H2 每章一个 `chapter_NN.json`。** A document's `1.` `2.` `3.`
-headings are the natural units, so a typical doc becomes just **a few chunk files** (e.g. Flink
-基础 → 3 files), not a swarm. Falls back to H1/H3 only when H2 is absent. These are
-**processing chunks only** — the final note is still ONE `.md` by default (A6 fills every
-chapter into it), split into several `.md` only when the note exceeds 5 MB (A6d) or for
-huge reference manuals.
-
-**`--no-split`：全部内容放进一个 `chapter_01.json`。** 仅适用于总 section ≤ 90 的小文档；
-大文档用它会违反 Chunk everything（脚本打 `[WARN]`）。
-
-> **A large chapter is NOT auto-split.** The 120s timeout limits a single Edit, not a file.
-> A big chapter (e.g. 256 sections) is written safely via **skeleton → per-`###` Edit fill**.
-> The script prints a heads-up for oversized chapters; only if one is unwieldy, re-run that
-> doc with `--split-level 3` to break it up.
-
-- `--no-split` — 单个 chunk 文件（仅小文档）。
-- `--split-level 2` (default auto) / `3` — force coarser or finer.
-- `--min-sections 15` — if you ever opt into H3 splitting, small same-parent chapters merge
-  (carrying a `headings` list like `1.1` `1.2` `1.3`) so you don't get tiny files.
-
-A "section" = one heading / paragraph / code block / list item / table / image (not words).
-Content is conserved exactly across all chapter files (nothing dropped or duplicated).
-
-## Batch processing
-
-Two different needs, two different tools — pick based on whether the files should become
-**one note** or **stay separate notes**:
-
-- **One note per file** (files are independent topics): loop `extract_docx.py` as before.
-  ```bash
-  for f in "/path/to/资料"/*.docx; do
-    [[ "$f" == *"(1).docx" ]] && continue   # skip duplicate copies
-    python3 .../extract_docx.py "$f"
-  done
-  ```
-- **One merged note for the whole batch** (files are chapters of one logical document, e.g.
-  a course week's several lecture PDFs): use `extract_batch.py` instead — see A0b.
-
-## Edge cases & compatibility
-
-| Situation | Handling |
-|---|---|
-| `.doc` (legacy binary) | Auto-converted to `.docx` via `textutil` (macOS); else asks user to convert |
-| Code in single-cell tables (多易 style) | Detected → code block with language from first line |
-| Code as monospace paragraphs (other vendors) | Detected by font name → code block |
-| No font-size headings (structure via numbering) | Falls back to `1.`/`1.1` numbering depth |
-| No H2 chapters at all | Splits at H1, then H3; if none, single file (warns) |
-| Huge chapter (>90 sections) | `auto` split drops to H3 for manageable files |
-| Image > 2000px | Auto-resized before upload & visual analysis |
-| Duplicate image in doc | Deduped (md5) — uploaded once |
-| PDF prose fragmented | Spans merged per block, not per span; CJK-aware line joining (no "只翻 译") |
-| PDF reading order scrambled (prose / card / code layers interleaved) | Blocks read with `sort=True` (top→bottom, left→right) |
-| PDF code listing (monospace font, e.g. Menlo) | → `code` section, newlines/indent kept, language guessed; CJK comment soft-wraps re-joined; split listings merged |
-| Prose that merely starts with a monospace term (`Profile：一个…`) | Kept as paragraph (CJK punctuation outside comments/strings ⇒ prose) |
-| PDF Kangxi-radical glyphs ("⼯" U+2F2F) | Folded to normal ideographs at extraction; `verify_content.py` also folds both sides |
-| Text clipped by slide/table cell (`{"msgtype":"text","`) | Tagged `truncated: true` + listed on stderr → disclose in note (A6b) |
-| Image embedded in table cell | Extracted as image, not lost |
-| Code only exists as a screenshot | OCR baseline (`ocr_image.py`) + vision correction → code block |
-| Scanned PDF (no text layer) | `extract_docx.py` yields few sections; run `ocr_image.py` on page images |
-| PDF page number ("2 / 10") | Filtered out during extraction, never becomes a section |
-| PDF header/footer repeated on ≥3 pages | Kept only on first occurrence, rest dropped as watermark noise |
-| Tag-cloud / tool-list slide (≥3 short unpunctuated blocks, same page) | Reclassified to `list_item` so it's written & verified as one list, not scattered paragraphs |
-| Several related files (course week, lecture series) | Use `extract_batch.py` (A0b) to merge into one manifest/note instead of one-per-file — **without** `--no-split` |
-| WebFetch blocked for official docs | A5 fallback chain (other entry → `curl` → search for version only) → else mark "未完成" + top `[!WARNING]` |
-| Output dir already holds a series (`01-…`, `02-…`) | Follow series naming/frontmatter (A1), add inbound link from previous note (A7a′) |
-
-## Extracted JSON Schema
-
-`extract_docx.py` emits `manifest.json` (full) and `chapter_NN.json` (one per chapter).
-Section objects you'll consume when writing notes:
-
-| `type` | Fields | Render as |
-|---|---|---|
-| `heading` | `level` (1-4), `text` | `#`/`##`/`###`/`####` |
-| `paragraph` | `text` | prose (merge by theme) |
-| `code` | `lang`, `text` (newlines preserved) | ` ```lang ` block |
-| `list_item` | `ordered` (bool), `level` (indent), `text` | `-` or `1.` list, indented |
-| `table` | `rows`, `cols`, `markdown` | the `markdown` string as-is |
-| `quote` | `text` | `> [!NOTE]` callout (boxed prose) |
-| `image` | `image_file`, `width`, `height`, `caption`, `duplicate?` | per A4 decision |
-
-`chapter_NN.json` also has: `index`, `heading`, `parent` (breadcrumb), `section_count`,
-and `headings` — the list of split-level titles folded into this file. When `headings` has
-more than one entry the file is a **merge of small chapters**; name it after the `parent`
-plus the title range (e.g. `headings: [1.1, 1.2, 1.3]` → `01-Flink入门概念.md`).
-
-## Code Language Mapping (single-cell table first line → fence)
-
-The extractor maps a code block's first-line label to a fence language. Known labels:
-`Shell/Bash/sh→bash` · `YAML/yml→yaml` · `Plain Text/text→text` · `SQL/MySQL/FlinkSQL→sql` ·
-`Java→java` · `Scala→scala` · `Python→python` · `JSON→json` · `XML→xml` ·
-`Properties/conf→properties/ini` · `Dockerfile→dockerfile`. Unlabeled code-looking cells
-become ` ```text `. When writing notes, **fix obviously-wrong language tags** if the body
-clearly belongs to another language (e.g. a `text` block that is actually Java).
-
-## Index File (`00-索引.md`) Template
-
-```markdown
----
-title: "[doc title] · 索引"
-tags: [flink, big-data, moc]
-date: <date>
 ---
 
-# [doc title]
+## 补充参考（按需查阅）
 
-> [!INFO] 版本说明
-> 本笔记以**当前最新稳定版 A.B** 为讲解主线（概念/API/配置/术语/推荐做法均为新版），原文档基于 X.Y；旧版差异以折叠的 [!WARNING] 迁移提示标注。
+CLI 参数（`extract_docx.py` / `extract_batch.py`）、分章策略、批量处理、边界兼容、提取 JSON Schema、代码块语言映射、`00-索引.md` 模板、Version Re-baseline Patterns（latest-first 范式）及截图代码块纠偏规范，统一见：
 
-## 章节导航
-
-1. [[01-离线批计算与流式计算]] — 批 vs 流的本质区别
-2. [[02-Flink基本概念]] — 分布式有状态流处理框架
-...
-
-## 知识结构总览
-
-> 📊 全文知识地图
-```mermaid
-graph LR
-  ROOT["Flink 基础"] --> A["快速认识"] & B["环境与编程"] & C["DataStream 编程"]
-```
-```
-
-## Version Re-baseline Patterns (latest-first)
-
-**Core principle**: the body teaches the **latest stable version** as the main line —
-concepts, terminology, API, config, recommended practice all reflect today's official docs.
-The old version is demoted to a secondary migration note, never the subject of the main
-prose. Don't write "原来这样 → 现在变了"; write "（最新版）这样做" and, *if useful*, append a
-collapsible "旧版怎么写、为何变".
-
-**❌ Old-anchored (don't do this):**
-```markdown
-### 生成 Watermark
-旧版用 `BoundedOutOfOrdernessTimestampExtractor` 来分配时间戳……（大段讲旧 API）
-> [!WARNING] 该类在新版已移除，请改用 WatermarkStrategy。
-```
-
-**✅ Latest-first (do this):**
-```markdown
-### 生成 Watermark
-通过 `WatermarkStrategy.forBoundedOutOfOrderness(...)` 提取事件时间并生成 Watermark：
-```java
-stream.assignTimestampsAndWatermarks(
-    WatermarkStrategy.<T>forBoundedOutOfOrderness(Duration.ofSeconds(5))
-        .withTimestampAssigner((e, ts) -> e.eventTime));
-```
-> [!WARNING]- 旧版（1.x）写法
-> 1.x 用 `BoundedOutOfOrdernessTimestampExtractor`（继承抽象类、重写 `extractTimestamp`）。
-> 自 1.11 起被 `WatermarkStrategy` 取代、并在 2.0 移除——遇到旧代码时按上面的新写法迁移即可。
-```
-
-**Callout roles in latest-first mode:**
-
-```markdown
-> [!WARNING]- 旧版（X.Y）写法
-> 旧 API/机制是什么、从哪个版本起被取代、迁移到新写法的要点。（折叠，作为迁移参考）
-
-> [!INFO] 新特性（A.B+）
-> 原文档没有、但新版新增且与本节相关的能力，简述用途。
-
-> [!TIP] 推荐做法
-> 当"能跑的最简新 API"与"官方推荐做法"不同时，点明生产环境推荐怎么做。
-```
-
-> 术语也要换：若新版重命名了概念（如配置项、模块名、角色名），正文一律用新名，旧名只在
-> 迁移提示里出现一次（"旧称 X，现称 Y"）。
-
-## Code Block Standards
-
-- Always specify language: ` ```java ` ` ```python ` ` ```yaml ` ` ```sql `
-- Add `**📄 场景描述**` header above each code block
-- Key lines get inline comment `// ← 说明`
-- Long blocks (>25 lines): use `// --- section title ---` dividers
-- Prefer Java/Python for self-authored examples (not Go)
-
-### Code from screenshots (OCR + vision)
-
-When code only exists as an image, `ocr_image.py` gives a text baseline (`ocr_text.json`),
-but **never paste OCR output verbatim** — Apple Vision reliably mangles:
-- Indentation (collapses leading spaces) → restore from the image
-- `{ } ( ) ; →` and quotes → verify each against the image
-- `l`/`1`/`I`, `O`/`0`, `;`/`:` confusions → fix in context
-- Full-width vs half-width punctuation in Chinese comments
-
-Workflow: read `ocr_text.json[file].text` as the skeleton, Read the image, then emit a
-**corrected** code block. If `code_score` is high but the image is actually a UI screenshot
-(toolbars, menus), treat it as UI (embed + `[!INFO]`), not code.
+- [extract-docx-pdf-reference.md](extract-docx-pdf-reference.md)

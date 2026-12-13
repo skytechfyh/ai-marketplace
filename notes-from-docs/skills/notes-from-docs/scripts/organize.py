@@ -2,12 +2,12 @@
 """
 Combine GeekTime 资料包 MD task files (实操任务 + SDD训练) into one Markdown file.
 Also extracts PDF 课件 from the package root and prepends it as a structured section.
-Uploads local images to Aliyun OSS via upload_oss.py (content-md5 keyed, idempotent).
+Uploads local images to Aliyun OSS via upload_oss.py (or copies to local assets with --local).
 
 Usage:
-    python3 organize.py <package_dir> <output_dir> [--filename <name>]
+    python3 organize.py <package_dir> <output_dir> [--filename <name>] [--local] [--assets-dir <dir>]
 
-Requires: oss2  (pip install oss2)
+Requires (OSS mode): oss2  (pip install oss2)
 Optional: PyMuPDF / fitz  (pip install pymupdf)  — enables PDF extraction
 """
 
@@ -18,7 +18,7 @@ import argparse
 import datetime
 from pathlib import Path
 
-from upload_oss import get_bucket, upload_image as _oss_upload_image
+from upload_oss import copy_local_image, get_bucket, upload_image as _oss_upload_image
 
 try:
     import fitz  # PyMuPDF
@@ -26,13 +26,15 @@ try:
 except ImportError:
     _FITZ_AVAILABLE = False
 
-try:
-    import anthropic as _anthropic_mod
-    _ANTHROPIC_AVAILABLE = True
-except ImportError:
-    _ANTHROPIC_AVAILABLE = False
+_bucket = None
 
-_bucket = get_bucket()
+
+def _get_oss_bucket():
+    """Lazily initialize and cache the OSS bucket when OSS upload is needed."""
+    global _bucket
+    if _bucket is None:
+        _bucket = get_bucket()
+    return _bucket
 
 # Running totals for the final [DONE] summary line.
 _upload_stats = {"uploaded": 0, "skipped": 0, "failed": 0}
@@ -183,104 +185,6 @@ def _process_slide(page) -> tuple[str, str] | None:
 
 
 # ---------------------------------------------------------------------------
-# Claude API — PDF restructuring
-# ---------------------------------------------------------------------------
-
-# ⚠️ 这份 prompt 是发给外部 Claude API 的独立字符串（--use-claude opt-in 分支），运行时无法
-# "引用"仓库里的 reference/visualization.md 文件，因此 Mermaid/色板/callout 规则在这里必须
-# 内嵌一份。改可视化规则时，这里和 reference/visualization.md 两处都要同步改。
-_PDF_RESTRUCTURE_PROMPT = """\
-以下是极客时间课件的 PDF 幻灯片逐页提取内容（标题 + 正文）。
-
-请将这些内容重新整理为结构化的学习笔记，严格遵守以下规范：
-
-【结构要求】
-- 按主题合并相关幻灯片（不要按页码展示），用 ### 作章节标题
-- 章节顺序遵循课件的内在逻辑，而非幻灯片顺序
-
-【Mermaid 图表（最重要）】
-遇到以下内容必须生成 Mermaid 代码块：
-1. 层级 / 分层架构 → graph TD + subgraph
-2. 演进路径 / 阶段递进 → graph LR
-3. 流程 / 步骤 → graph TD 或 graph LR
-4. 对比 / A vs B → graph LR 并排 subgraph
-5. 知识体系总览 → mindmap
-图表节点内换行用 <br/>，不用 \\n。
-统一色板：
-  起点/入口：fill:#4CAF50,stroke:#388E3C,color:#fff
-  核心概念：fill:#2196F3,stroke:#1565C0,color:#fff
-  结果/输出：fill:#FF9800,stroke:#E65100,color:#fff
-每个 Mermaid 图表上方加一行说明，格式：> 📊 [图表描述]
-
-【Obsidian Callout】
-- 核心概念定义 → [!NOTE]
-- 关键数据/统计 → [!INFO]
-- 最佳实践/技巧 → [!TIP]
-- 核心洞见/金句 → [!QUOTE]
-- 作业/任务 → [!QUESTION]
-
-【其他规范】
-- 表格数据保留为 Markdown 表格
-- 代码块保留原样
-- 输出纯 Markdown，不加任何额外说明或前缀
-- 章节间用 --- 分隔线
-
-课件标题：{title}
-
-原始幻灯片内容：
----
-{raw_slides}
----
-"""
-
-
-def restructure_pdf_with_claude(raw_slides_md: str, course_title: str) -> str | None:
-    """
-    Send raw page-by-page slide text to Claude API and get back structured
-    Markdown with themed sections and Mermaid diagrams.
-    Returns the restructured string, or None if Claude is unavailable.
-
-    Environment variables:
-      ANTHROPIC_API_KEY   — required
-      ANTHROPIC_BASE_URL  — optional, override the API endpoint (e.g. a proxy)
-      ANTHROPIC_MODEL     — optional, defaults to claude-sonnet-4-6
-    """
-    if not _ANTHROPIC_AVAILABLE:
-        print("  [WARN] anthropic not installed — raw output kept. Run: pip install anthropic", file=sys.stderr)
-        return None
-
-    api_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN", "")
-    if not api_key:
-        print("  [WARN] ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN not set — raw output kept", file=sys.stderr)
-        return None
-
-    base_url = os.environ.get("ANTHROPIC_BASE_URL", "").strip() or None
-    model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6")
-
-    client_kwargs: dict = {"api_key": api_key}
-    if base_url:
-        client_kwargs["base_url"] = base_url
-
-    client = _anthropic_mod.Anthropic(**client_kwargs)
-    prompt = _PDF_RESTRUCTURE_PROMPT.format(title=course_title, raw_slides=raw_slides_md)
-
-    url_hint = f" [{base_url}]" if base_url else ""
-    print(f"    → Claude restructuring ({model}{url_hint})...", end=" ", flush=True)
-    try:
-        msg = client.messages.create(
-            model=model,
-            max_tokens=8192,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        result = msg.content[0].text
-        print(f"done ({len(result)} chars)")
-        return result
-    except Exception as e:
-        print(f"failed: {e}", file=sys.stderr)
-        return None
-
-
-# ---------------------------------------------------------------------------
 # PDF extraction
 # ---------------------------------------------------------------------------
 
@@ -292,13 +196,11 @@ def collect_root_pdfs(package_dir: Path) -> list[Path]:
     )
 
 
-def extract_pdf_content(pdf_path: Path, use_claude: bool = True) -> tuple[str, str]:
+def extract_pdf_content(pdf_path: Path) -> tuple[str, str]:
     """
     Extract slide content from a PDF.
     Returns (abstract_callout, slides_md).
     The cover page (page 0) becomes the [!ABSTRACT] callout and is not repeated as a slide.
-    When use_claude=True and ANTHROPIC_API_KEY is set, the raw slide text is sent to
-    Claude for restructuring into themed sections with Mermaid diagrams.
     """
     if not _FITZ_AVAILABLE:
         msg = "> ⚠️ PyMuPDF 未安装，无法提取 PDF 内容。运行 `pip install pymupdf` 后重试。\n"
@@ -321,20 +223,14 @@ def extract_pdf_content(pdf_path: Path, use_claude: bool = True) -> tuple[str, s
 
     doc.close()
     raw_slides_md = "\n\n".join(slides)
-
-    if use_claude and raw_slides_md.strip():
-        restructured = restructure_pdf_with_claude(raw_slides_md, pdf_path.stem)
-        if restructured:
-            return abstract, restructured
-
     return abstract, raw_slides_md
 
 
-def build_pdf_section(pdf_path: Path, use_claude: bool = True) -> tuple[str, str]:
+def build_pdf_section(pdf_path: Path) -> tuple[str, str]:
     """Process one PDF file. Returns (abstract_callout, section_md)."""
     stem = pdf_path.stem
     print(f"\n  [PDF] {stem}")
-    abstract, slides_md = extract_pdf_content(pdf_path, use_claude=use_claude)
+    abstract, slides_md = extract_pdf_content(pdf_path)
     section_md = f"## {stem}\n\n{slides_md.strip()}"
     return abstract, section_md
 
@@ -361,12 +257,18 @@ def collect_md_files(md_folder: Path) -> list[Path]:
     )
 
 
-def process_md_file(md_file: Path, md_folder: Path) -> str:
+def process_md_file(
+    md_file: Path,
+    md_folder: Path,
+    *,
+    local: bool = False,
+    assets_dir: Path | None = None,
+    base_dir: Path | None = None,
+) -> str:
     """
-    Read a single MD file, upload every local image via upload_oss.py
-    (content-md5 keyed — identical images across files/packages dedupe to one
-    OSS object, and re-running never re-uploads), and return the processed
-    markdown content with image links rewritten to the OSS URL.
+    Read a single MD file, upload every local image via upload_oss.py (or copy to
+    local assets_dir when local=True), and return the processed markdown content
+    with image links rewritten to the OSS URL or relative local path.
     """
     content = md_file.read_text(encoding="utf-8")
     img_pattern = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
@@ -380,10 +282,25 @@ def process_md_file(md_file: Path, md_folder: Path) -> str:
         if rel_path.startswith(("http://", "https://")):
             return match.group(0)
 
-        abs_path = str(md_folder / rel_path)
+        abs_path = str((md_folder / rel_path).resolve())
         img_counter += 1
 
-        url, status = _oss_upload_image(_bucket, abs_path)
+        if local:
+            target_assets = assets_dir or (base_dir / "assets" if base_dir else md_folder / "assets")
+            link, status = copy_local_image(abs_path, target_assets, base_dir=base_dir)
+            if link:
+                if status in ("reused", "kept", "skipped"):
+                    _upload_stats["skipped"] += 1
+                    tag = "已复用"
+                else:
+                    _upload_stats["uploaded"] += 1
+                    tag = "已复制"
+                print(f"    [{img_counter}] {os.path.basename(rel_path)} → {tag}: {link}")
+                return f"![{alt}]({link})"
+            _upload_stats["failed"] += 1
+            return f"![{alt} ⚠️本地复制失败]({rel_path})"
+
+        url, status = _oss_upload_image(_get_oss_bucket(), abs_path)
         if url:
             if status == "skipped":
                 _upload_stats["skipped"] += 1
@@ -442,7 +359,10 @@ def build_document(
     md_folder: Path,
     package_dir: Path,
     pdf_files: list[Path] | None = None,
-    use_claude: bool = True,
+    *,
+    local: bool = False,
+    assets_dir: Path | None = None,
+    base_dir: Path | None = None,
 ) -> str:
     sections: list[str] = []
     abstract_blocks: list[str] = []
@@ -457,7 +377,7 @@ def build_document(
     pdf_sections: list[str] = []
     if pdf_files:
         for pdf_file in pdf_files:
-            abstract, section_md = build_pdf_section(pdf_file, use_claude=use_claude)
+            abstract, section_md = build_pdf_section(pdf_file)
             if abstract:
                 abstract_blocks.append(abstract.strip())
             pdf_sections.append(section_md)
@@ -487,7 +407,13 @@ def build_document(
     for i, md_file in enumerate(md_files, start=1):
         title = md_file.stem
         print(f"\n  [{i}/{len(md_files)}] {title}")
-        content = process_md_file(md_file, md_folder)
+        content = process_md_file(
+            md_file,
+            md_folder,
+            local=local,
+            assets_dir=assets_dir,
+            base_dir=base_dir,
+        )
 
         # Demote any H1 headings in the content to H2 so the doc has one clear root
         content = re.sub(r"^# (.+)$", r"## \1", content, flags=re.MULTILINE)
@@ -682,12 +608,25 @@ def main() -> None:
     parser.add_argument("package_dir", help="Path to the 资料包 directory")
     parser.add_argument("output_dir", help="Target output directory")
     parser.add_argument("--filename", default=None, help="Output filename (without .md)")
-    parser.add_argument("--use-claude", action="store_true",
-                        help="Call Claude API to restructure PDF content (requires ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN)")
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Copy images into a local assets directory instead of uploading to Aliyun OSS",
+    )
+    parser.add_argument(
+        "--assets-dir",
+        default=None,
+        help="Target local assets directory when --local is enabled (default: <output_dir>/assets)",
+    )
     args = parser.parse_args()
 
     package_dir = Path(args.package_dir).expanduser().resolve()
     output_dir = Path(args.output_dir).expanduser().resolve()
+    assets_dir = (
+        Path(args.assets_dir).expanduser().resolve()
+        if args.assets_dir
+        else (output_dir / "assets")
+    ) if args.local else None
 
     if not package_dir.is_dir():
         sys.exit(f"[ERROR] Not found: {package_dir}")
@@ -712,22 +651,17 @@ def main() -> None:
     else:
         print(f"[INFO] PDF 课件 : (none found)")
     print(f"[INFO] Output   : {output_path}")
+    print(f"[INFO] 图片模式 : {'本地素材 (' + str(assets_dir) + ')' if args.local else '阿里云 OSS'}")
 
-    has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
-    # Claude API restructuring is opt-in (--use-claude). Default is raw output so that
-    # the Claude Code skill executor can do the restructuring step directly.
-    use_claude = args.use_claude and has_key
-    if pdf_files:
-        if use_claude:
-            base_url = os.environ.get("ANTHROPIC_BASE_URL", "")
-            model = os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-6")
-            url_part = f"  base_url={base_url}" if base_url else ""
-            print(f"[INFO] Claude重排: {model}{url_part}")
-        elif not args.use_claude:
-            print("[INFO] Claude重排: 跳过（默认，skill 执行者直接重排）")
-        else:
-            print("[INFO] Claude重排: 跳过（未设置 ANTHROPIC_API_KEY）")
-    doc = build_document(md_files, md_folder, package_dir, pdf_files=pdf_files or None, use_claude=use_claude)
+    doc = build_document(
+        md_files,
+        md_folder,
+        package_dir,
+        pdf_files=pdf_files or None,
+        local=args.local,
+        assets_dir=assets_dir,
+        base_dir=output_dir,
+    )
 
     # Markdown table fixes
     print("\n[Table] 检查表格格式...")
@@ -753,7 +687,8 @@ def main() -> None:
     pdf_info = f", {len(pdf_files)} PDF(s) extracted" if pdf_files else ""
     mermaid_info = f", {mermaid_total} Mermaid 图表" + (f" ({mermaid_issues} 处警告)" if mermaid_issues else "")
     total_images = _upload_stats["uploaded"] + _upload_stats["skipped"]
-    print(f"\n[DONE] {output_path.name}  ({total_images} images uploaded{pdf_info}{mermaid_info})")
+    action_label = "images processed locally" if args.local else "images uploaded"
+    print(f"\n[DONE] {output_path.name}  ({total_images} {action_label}{pdf_info}{mermaid_info})")
 
 
 if __name__ == "__main__":

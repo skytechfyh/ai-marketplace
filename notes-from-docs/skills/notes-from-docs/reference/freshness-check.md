@@ -14,7 +14,7 @@ Step 0 起的转换流程，可对任意时间生成的笔记执行。
 ## F1 — 提取笔记技术声明
 
 ```bash
-source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_note_claims.py \
+python3 $SKILL_DIR/scripts/extract_note_claims.py \
   "<笔记.md 绝对路径>"
 ```
 
@@ -31,10 +31,10 @@ source ~/.zprofile && python3 __SKILL_DIR__/scripts/extract_note_claims.py \
 
 ## F2 — 搜索最新官方版本（technical 路径）
 
-> 通用工具说明：下文 `WebSearch` / `WebFetch` 代表当前环境的联网搜索与网页抓取能力（如 Claude Code 的 `WebSearch`/`WebFetch`、Antigravity 的 `search_web`、Pi 的 web 扩展或 `curl -sL`；若当前环境完全无法联网，如实说明无法完成在线核验，绝不凭记忆编造结论）。
+> 通用工具说明：下文「联网搜索」与「网页抓取」代表当前环境的联网检索与抓取能力（无内置抓取工具时直接用 `curl -sL`；若当前环境完全无法联网，如实说明无法完成在线核验，绝不凭记忆编造结论）。
 
-```
-WebSearch: "<tech> latest stable release site:官方域名 OR release notes"
+```text
+联网搜索: "<tech> latest stable release site:官方域名 OR release notes"
 ```
 
 记录 `latest_version`。若与 `note_version` 相同，在报告中注明"版本未变，仍做 API 核验"；若笔记
@@ -43,17 +43,17 @@ WebSearch: "<tech> latest stable release site:官方域名 OR release notes"
 
 **F2-conceptual（概念类路径）**：
 
-```
-WebSearch: "<文章主题/技术领域> 方法论/最佳实践 最新发展 2026"
+```text
+联网搜索: "<文章主题/技术领域> 方法论/最佳实践 最新发展 2026"
 ```
 
 简要了解该领域是否有重大观念演变，直接跳至 F6 生成简短概念时效报告。
 
 ## F3 — 拉取官方文档（≤3 页，覆盖提取到的关键 API/配置章节）
 
-```
-WebFetch: 官方 API 文档页（按 classes 列表中的关键类名定位章节）
-WebFetch: 官方配置参考页（按 configs 列表定位）
+```text
+网页抓取: 官方 API 文档页（按 classes 列表中的关键类名定位章节）
+网页抓取: 官方配置参考页（按 configs 列表定位）
 ```
 
 打印所用 URL（写入报告 frontmatter）。每次抓取官方文档页后立即记录核验结论，不积压。
@@ -94,8 +94,8 @@ note_date: "<note_date，若无则省略>"
 latest_version: "<latest_version>"
 check_date: "<YYYY-MM-DD>"
 official_docs:
-  - <WebFetch URL 1>
-  - <WebFetch URL 2>
+  - <官方文档 URL 1>
+  - <官方文档 URL 2>
 ---
 
 # <笔记标题> · 时效性检查
@@ -140,7 +140,7 @@ official_docs:
 
 ## F7 — （仅当用户确认后）编辑原笔记
 
-按报告结论逐处 Edit 原笔记（遵循"一次一个 `##`/`###` 节"原则，不批量写入）：
+按报告结论逐处增量编辑原笔记（遵循"一次一个 `##`/`###` 节"原则，不批量写入）：
 - 将废弃 API 替换为当前版本推荐写法
 - 新增 `[!WARNING]- 版本迁移` callout 说明旧写法被替换的原因
 - 🆕 项按用户意愿追加
