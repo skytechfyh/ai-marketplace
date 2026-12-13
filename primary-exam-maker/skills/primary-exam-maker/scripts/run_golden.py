@@ -805,6 +805,8 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
 
     # 7m) bundle 严格分册（孩子版不含答案、家长版用紧凑答案、非法 JSON 拦截）
     ok_7m = False
+    bundle_s_txt = ""
+    bundle_p_txt = ""
     if rev_plan_id and rev_plan_dir:
         d1_dir = rev_plan_dir / "materials" / "day_01"
         d1_dir.mkdir(parents=True, exist_ok=True)
@@ -897,6 +899,7 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
             p_md_p = Path(bun_out["parent_booklet"]["md"])
             s_txt = s_md_p.read_text(encoding="utf-8") if s_md_p.exists() else ""
             p_txt = p_md_p.read_text(encoding="utf-8") if p_md_p.exists() else ""
+            bundle_s_txt, bundle_p_txt = s_txt, p_txt
             ok_7m = (
                 bun_out.get("worksheets_count") == 2
                 and "plan-day-banner" in s_txt
@@ -1130,6 +1133,53 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                 and "| 题号 | 满分 | 实得 | 判定 |" not in hp_txt
             )
     rep.add("预习与假期双轨分册打包(bundle)双段导学与零泄漏", PASS if ok_7o else FAIL)
+
+    # 7p) PDF 大纲与目录页码校验（标题层级、命名目标、真实页码回填）
+    ok_7p = False
+    if rev_plan_id and bundle_s_txt and bundle_p_txt:
+        s_h1_lines = [ln for ln in bundle_s_txt.splitlines() if ln.startswith("# ")]
+        md_toc_ok = (
+            len(s_h1_lines) == 1
+            and "href='#day-1'" in bundle_s_txt
+            and "href='#day-1-ws-1'" in bundle_s_txt
+            and "data-toc-ref='day-1'" in bundle_s_txt
+            and "data-toc-ref='day-1-ws-1'" in bundle_s_txt
+            and 'class="exam-title"' in bundle_s_txt
+            and "href='#ans-day-1'" in bundle_p_txt
+            and "href='#ans-day-1-ws-1'" in bundle_p_txt
+            and "data-toc-ref='ans-day-1'" in bundle_p_txt
+        )
+        if not with_pdf:
+            ok_7p = md_toc_ok
+        elif md_toc_ok:
+            c_pdf_b, o_pdf_b = run([
+                sys.executable, str(SCRIPTS / "study_plan.py"), "bundle",
+                "--child", "二上宝", "--plan", rev_plan_id, "--days", "1",
+            ], env=env)
+            if c_pdf_b == 0:
+                import pypdf
+
+                pdf_b_out = json.loads(o_pdf_b)
+                s_pdf = Path(pdf_b_out["student_booklet"]["pdf"])
+                p_pdf = Path(pdf_b_out["parent_booklet"]["pdf"])
+                if s_pdf.exists() and p_pdf.exists():
+                    s_rd = pypdf.PdfReader(str(s_pdf))
+                    p_rd = pypdf.PdfReader(str(p_pdf))
+                    s_p1 = (s_rd.pages[0].extract_text() or "") if s_rd.pages else ""
+                    p_p1 = (p_rd.pages[0].extract_text() or "") if p_rd.pages else ""
+                    ok_7p = (
+                        len(s_rd.outline) > 0
+                        and any(isinstance(x, list) for x in s_rd.outline)
+                        and "/day-1" in s_rd.named_destinations
+                        and "/day-1-ws-1" in s_rd.named_destinations
+                        and "P." in s_p1 and "P.00" not in s_p1
+                        and len(p_rd.outline) > 0
+                        and any(isinstance(x, list) for x in p_rd.outline)
+                        and "/ans-day-1" in p_rd.named_destinations
+                        and "/ans-day-1-ws-1" in p_rd.named_destinations
+                        and "P." in p_p1 and "P.00" not in p_p1
+                    )
+    rep.add("PDF 大纲与目录页码校验", PASS if ok_7p else FAIL)
 
 
 def main() -> int:

@@ -185,8 +185,11 @@ def render_plan_markdown(plan: dict, *, dev_hints: bool = False) -> str:
         icon = STATUS_ICON.get(d.get("status", "pending"), "☐")
         mins = f"{d['budget_minutes']}分" if not d.get("is_rest") else "缓冲"
         st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
+        d_no = d["day_no"]
         lines.append(
-            f"<tr><td>Day {d['day_no']}</td><td>{d['date'][5:]} {d['weekday']}</td>"
+            f"<tr><td><a class='toc-link' href='#plan-day-{d_no}'>Day {d_no}</a>"
+            f"<br><small><a class='toc-link' href='#plan-day-{d_no}'><span class='toc-page' data-toc-ref='plan-day-{d_no}'>—</span></a></small></td>"
+            f"<td>{d['date'][5:]} {d['weekday']}</td>"
             f"<td>{escape(st_prefix + d['phase'])}</td><td>{task_titles}</td><td>{escape(pages)}</td>"
             f"<td>{mins}</td><td>{icon}</td><td></td></tr>"
         )
@@ -199,8 +202,8 @@ def render_plan_markdown(plan: dict, *, dev_hints: bool = False) -> str:
         st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
         lines.extend([
             "<div class='plan-day'>",
-            f"<div class='plan-day-head'><span>Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {escape(st_prefix + d['phase'])}</span>"
-            f"<span>{mins_txt} · {icon} {status_txt}</span></div>",
+            f"<h3 id='plan-day-{d['day_no']}' class='plan-day-head'><span>Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {escape(st_prefix + d['phase'])}</span>"
+            f" <span>{mins_txt} · {icon} {status_txt}</span></h3>",
         ])
         for t in d["tasks"]:
             p_tag = f"（{t['page_span']}）" if t.get("page_span") else ""
@@ -244,11 +247,52 @@ def render_plan_markdown(plan: dict, *, dev_hints: bool = False) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_preview_guide_day_markdown(plan: dict, d: dict, *, heading_level: int = 2) -> list[str]:
-    """渲染预习计划（或假期双轨预习段）单日的《预习导学单》。"""
-    h = "#" * max(1, min(6, heading_level))
+def _format_day_heading(d: dict, *, heading_level: int = 2, anchor_id: str | None = None) -> str:
+    lvl = max(1, min(6, heading_level))
+    prefix = f"{'#' * lvl} Day {d['day_no']} · "
+    rest = f"{d['date']}（{d['weekday']}）｜ {d['phase']}（约 {d['budget_minutes']} 分钟）"
+    if anchor_id:
+        return f'{prefix}<span id="{escape(anchor_id, quote=True)}"></span>{rest}'
+    return f"{prefix}{rest}"
+
+
+def _render_guide_toc_lines(selected_days: list[dict]) -> list[str]:
+    """多日导学卡/预习导学单首页生成带页码与跳转链接的目录总表。"""
+    if len(selected_days) <= 1:
+        return []
     lines = [
-        f"{h} Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {d['phase']}（约 {d['budget_minutes']} 分钟）",
+        "## 导学日程目录",
+        "",
+        "<table class='bundle-summary-table'>",
+        "<thead><tr><th>天数</th><th>日期</th><th>阶段主题</th><th>导学内容</th><th>建议用时</th><th class='toc-page-col'>页码</th></tr></thead>",
+        "<tbody>",
+    ]
+    for d in selected_days:
+        d_no = d["day_no"]
+        st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
+        task_titles = "；".join(escape(t["title"]) for t in d.get("tasks") or []) or "-"
+        lines.append(
+            f"<tr><td><a class='toc-link' href='#guide-day-{d_no}'>Day {d_no}</a></td>"
+            f"<td>{d['date'][5:]} {d['weekday']}</td>"
+            f"<td>{escape(st_prefix + d['phase'])}</td>"
+            f"<td>{task_titles}</td>"
+            f"<td>约 {d.get('budget_minutes', 0)} 分钟</td>"
+            f"<td class='toc-page-col'><a class='toc-link' href='#guide-day-{d_no}'><span class='toc-page' data-toc-ref='guide-day-{d_no}'>—</span></a></td></tr>"
+        )
+    lines.extend(["</tbody></table>", "", "<div class='pagebreak'></div>", ""])
+    return lines
+
+
+def render_preview_guide_day_markdown(
+    plan: dict,
+    d: dict,
+    *,
+    heading_level: int = 2,
+    anchor_id: str | None = None,
+) -> list[str]:
+    """渲染预习计划（或假期双轨预习段）单日的《预习导学单》。"""
+    lines = [
+        _format_day_heading(d, heading_level=heading_level, anchor_id=anchor_id),
         "",
     ]
 
@@ -368,20 +412,31 @@ def render_preview_guide_markdown(plan: dict, day_filter: set[int] | None = None
     if not selected_days:
         sys.exit("错误：指定的天数范围内没有可生成的预习学习日。")
 
+    lines.extend(_render_guide_toc_lines(selected_days))
+
     for d_idx, d in enumerate(selected_days):
         if d_idx > 0:
             lines.append("<div class='pagebreak'></div>\n")
-        lines.extend(render_preview_guide_day_markdown(plan, d, heading_level=2))
+        lines.extend(
+            render_preview_guide_day_markdown(
+                plan, d, heading_level=2, anchor_id=f"guide-day-{d['day_no']}"
+            )
+        )
         lines.append("")
 
     return "\n".join(lines) + "\n"
 
 
-def render_review_guide_day_markdown(plan: dict, d: dict, *, heading_level: int = 2) -> list[str]:
+def render_review_guide_day_markdown(
+    plan: dict,
+    d: dict,
+    *,
+    heading_level: int = 2,
+    anchor_id: str | None = None,
+) -> list[str]:
     """渲染复习计划单日的《复习导学卡》（含教材重点、易错提醒与考前急救锦囊）。"""
-    h = "#" * max(1, min(6, heading_level))
     lines = [
-        f"{h} Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {d['phase']}（约 {d['budget_minutes']} 分钟）",
+        _format_day_heading(d, heading_level=heading_level, anchor_id=anchor_id),
         "",
     ]
     for t in d.get("tasks") or []:
@@ -526,10 +581,15 @@ def render_review_guide_markdown(plan: dict, day_filter: set[int] | None = None)
         f"> 对应计划：`{plan['plan_id']}` ｜ 使用方式：每天先看 2 分钟导学重点与错题提醒，再独立完成当日练习单。",
         "",
     ]
+    lines.extend(_render_guide_toc_lines(selected_days))
     for d_idx, d in enumerate(selected_days):
         if d_idx > 0:
             lines.append("<div class='pagebreak'></div>\n")
-        lines.extend(render_review_guide_day_markdown(plan, d, heading_level=2))
+        lines.extend(
+            render_review_guide_day_markdown(
+                plan, d, heading_level=2, anchor_id=f"guide-day-{d['day_no']}"
+            )
+        )
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -602,38 +662,68 @@ def render_bundle_markdowns(
         "## 练习日程目录",
         "",
         "<table class='bundle-summary-table'>",
-        "<thead><tr><th>天数</th><th>日期</th><th>阶段主题</th><th>包含练习单</th><th>建议用时</th><th>完成打卡</th></tr></thead>",
+        "<thead><tr><th>天数</th><th>日期</th><th>阶段主题</th><th>包含练习单</th><th>建议用时</th><th class='toc-page-col'>页码</th><th>完成打卡</th></tr></thead>",
         "<tbody>",
     ]
     for entry in day_worksheets:
         d = entry["day"]
-        ws_titles = "；".join(escape(ws["title"]) for ws in entry.get("worksheets") or []) or "导学/自主复盘"
-        mins_sum = sum(int(ws.get("minutes") or 0) for ws in entry.get("worksheets") or []) or d.get("budget_minutes", 0)
+        d_no = d["day_no"]
+        ws_list = entry.get("worksheets") or []
+        if ws_list:
+            ws_titles = "<br>".join(
+                f"<a class='toc-link' href='#day-{d_no}-ws-{ws_idx}'>{escape(ws['title'])}</a> "
+                f"<span class='toc-page-inline'>(<span class='toc-page' data-toc-ref='day-{d_no}-ws-{ws_idx}'>—</span>)</span>"
+                for ws_idx, ws in enumerate(ws_list, start=1)
+            )
+        else:
+            ws_titles = "导学/自主复盘"
+        mins_sum = sum(int(ws.get("minutes") or 0) for ws in ws_list) or d.get("budget_minutes", 0)
         st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
         s_lines.append(
-            f"<tr><td>Day {d['day_no']}</td><td>{d['date'][5:]} {d['weekday']}</td>"
-            f"<td>{escape(st_prefix + d['phase'])}</td><td>{ws_titles}</td><td>约 {mins_sum} 分钟</td><td>☐</td></tr>"
+            f"<tr><td><a class='toc-link' href='#day-{d_no}'>Day {d_no}</a></td><td>{d['date'][5:]} {d['weekday']}</td>"
+            f"<td>{escape(st_prefix + d['phase'])}</td><td>{ws_titles}</td><td>约 {mins_sum} 分钟</td>"
+            f"<td class='toc-page-col'><a class='toc-link' href='#day-{d_no}'><span class='toc-page' data-toc-ref='day-{d_no}'>—</span></a></td>"
+            f"<td>☐</td></tr>"
         )
     s_lines.extend(["</tbody></table>", ""])
 
     for entry in day_worksheets:
         d = entry["day"]
+        d_no = d["day_no"]
         is_preview_day = (mode == "preview") or (d.get("stage") == "preview")
         st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
-        if include_guide and not d.get("is_rest"):
-            s_lines.append("<div class='pagebreak'></div>")
-            s_lines.append("")
+        has_day_guide = include_guide and not d.get("is_rest")
+        s_lines.append("<div class='pagebreak'></div>")
+        s_lines.append("")
+        if has_day_guide:
             if is_preview_day:
-                s_lines.extend(render_preview_guide_day_markdown(plan, d, heading_level=2))
+                s_lines.extend(
+                    render_preview_guide_day_markdown(plan, d, heading_level=2, anchor_id=f"day-{d_no}")
+                )
             else:
-                s_lines.extend(render_review_guide_day_markdown(plan, d, heading_level=2))
+                s_lines.extend(
+                    render_review_guide_day_markdown(plan, d, heading_level=2, anchor_id=f"day-{d_no}")
+                )
             s_lines.append("")
-        for ws in entry.get("worksheets") or []:
-            s_lines.append("<div class='pagebreak'></div>")
+        else:
+            s_lines.append(
+                f"<h2 id='day-{d_no}' class='bundle-day-heading'>Day {d_no} · {d['date']}（{d['weekday']}）｜ {escape(st_prefix + d['phase'])}</h2>"
+            )
             s_lines.append("")
+        for ws_idx, ws in enumerate(entry.get("worksheets") or [], start=1):
+            if has_day_guide or ws_idx > 1:
+                s_lines.append("<div class='pagebreak'></div>")
+                s_lines.append("")
             mins_hint = f"建议 {ws['minutes']} 分钟" if ws.get("minutes") else f"约 {d.get('budget_minutes', 20)} 分钟"
-            banner = f"Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {st_prefix}{d['phase']} ｜ {mins_hint}"
-            s_lines.append(render_exam.build_student_md(ws["data"], day_banner=banner).rstrip())
+            banner = f"Day {d_no} · {d['date']}（{d['weekday']}）｜ {st_prefix}{d['phase']} ｜ {mins_hint}"
+            s_lines.append(
+                render_exam.build_student_md(
+                    ws["data"],
+                    day_banner=banner,
+                    heading_level=3,
+                    title_id=f"day-{d_no}-ws-{ws_idx}",
+                ).rstrip()
+            )
             s_lines.append("")
 
     # 2. 家长版答案与指导册（先给汇总/定位与诊断，再按天输出紧凑/完整答案）
@@ -687,12 +777,13 @@ def render_bundle_markdowns(
         "## 二、每日打卡与参考指引总表",
         "",
         "<table class='bundle-summary-table'>",
-        "<thead><tr><th>天数</th><th>日期</th><th>阶段主题</th><th>练习内容</th><th>错题/重点提示</th><th>核对</th></tr></thead>",
+        "<thead><tr><th>天数</th><th>日期</th><th>阶段主题</th><th>练习内容</th><th>错题/重点提示</th><th class='toc-page-col'>页码</th><th>核对</th></tr></thead>",
         "<tbody>",
     ])
     for entry in day_worksheets:
         d = entry["day"]
-        ws_titles = "；".join(escape(ws["title"]) for ws in entry.get("worksheets") or []) or "-"
+        d_no = d["day_no"]
+        ws_list = entry.get("worksheets") or []
         st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
         focus_notes = []
         for t in d.get("tasks") or []:
@@ -702,14 +793,27 @@ def render_bundle_markdowns(
             elif t.get("page_span"):
                 focus_notes.append(t["page_span"])
         focus_str = "；".join(focus_notes[:3]) or "-"
+        if ws_list:
+            day_cell = f"<a class='toc-link' href='#ans-day-{d_no}'>Day {d_no}</a>"
+            ws_titles = "<br>".join(
+                f"<a class='toc-link' href='#ans-day-{d_no}-ws-{ws_idx}'>{escape(ws['title'])}</a> "
+                f"<span class='toc-page-inline'>(<span class='toc-page' data-toc-ref='ans-day-{d_no}-ws-{ws_idx}'>—</span>)</span>"
+                for ws_idx, ws in enumerate(ws_list, start=1)
+            )
+            page_cell = f"<td class='toc-page-col'><a class='toc-link' href='#ans-day-{d_no}'><span class='toc-page' data-toc-ref='ans-day-{d_no}'>—</span></a></td>"
+        else:
+            day_cell = f"Day {d_no}"
+            ws_titles = "-"
+            page_cell = "<td class='toc-page-col'>-</td>"
         p_lines.append(
-            f"<tr><td>Day {d['day_no']}</td><td>{d['date'][5:]} {d['weekday']}</td>"
-            f"<td>{escape(st_prefix + d['phase'])}</td><td>{ws_titles}</td><td>{escape(focus_str)}</td><td>☐</td></tr>"
+            f"<tr><td>{day_cell}</td><td>{d['date'][5:]} {d['weekday']}</td>"
+            f"<td>{escape(st_prefix + d['phase'])}</td><td>{ws_titles}</td><td>{escape(focus_str)}</td>{page_cell}<td>☐</td></tr>"
         )
     p_lines.extend(["</tbody></table>", "", "## 三、每日答案与讲评要点", ""])
 
     for entry_idx, entry in enumerate(day_worksheets):
         d = entry["day"]
+        d_no = d["day_no"]
         ws_list = entry.get("worksheets") or []
         if not ws_list:
             continue
@@ -718,13 +822,18 @@ def render_bundle_markdowns(
             p_lines.append("<div class='pagebreak'></div>")
             p_lines.append("")
         st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
-        p_lines.append(f"### Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {st_prefix}{d['phase']}")
+        p_lines.append(f"<h3 id='ans-day-{d_no}'>Day {d_no} · {d['date']}（{d['weekday']}）｜ {escape(st_prefix + d['phase'])}</h3>")
         p_lines.append("")
-        for ws in ws_list:
+        for ws_idx, ws in enumerate(ws_list, start=1):
             kind = ws["data"].get("kind", "")
             compact = kind not in ("unit", "midterm", "final")
-            ans_md = render_exam.build_answer_md(ws["data"], compact=compact)
-            p_lines.append(_shift_markdown_headings(ans_md, shift=3).rstrip())
+            ans_md = render_exam.build_answer_md(
+                ws["data"],
+                compact=compact,
+                heading_level=4,
+                title_id=f"ans-day-{d_no}-ws-{ws_idx}",
+            )
+            p_lines.append(ans_md.rstrip())
             p_lines.append("")
 
     return "\n".join(s_lines).rstrip() + "\n", "\n".join(p_lines).rstrip() + "\n"

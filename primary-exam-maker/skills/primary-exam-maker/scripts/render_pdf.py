@@ -7,7 +7,9 @@ MD 里可用 {{指令}}（见 directives.py）。流程：展开指令 → markd
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,15 +58,61 @@ def build_html(md_text: str) -> str:
     return f"<!doctype html><html lang='zh'><head><meta charset='utf-8'><style>{css}</style></head><body>{body}</body></html>"
 
 
-def render_md_text_to_pdf(md_text: str, out_pdf: Path, chrome: str | None = None) -> Path:
-    """将 Markdown 文本直接渲染为 PDF（不落盘 .md 中间文件）。"""
-    html = build_html(md_text)
-    chrome_bin = find_chrome(chrome)
-    if not chrome_bin:
-        raise RuntimeError(
-            "找不到 Chrome/Chromium/Edge，请安装或通过 --chrome 参数 / CHROME_PATH 环境变量指定路径"
-        )
-    out_pdf = Path(out_pdf)
+_TOC_PAGE_RE = re.compile(
+    r"""(<span\b(?=[^>]*\bclass=['"]toc-page['"])[^>]*\bdata-toc-ref=['"]([^'"]+)['"][^>]*>)([^<]*)(</span>)"""
+)
+
+
+def _has_pdf_reader() -> bool:
+    return bool(importlib.util.find_spec("pypdf") or importlib.util.find_spec("fitz"))
+
+
+def _extract_named_dest_pages(pdf_path: Path) -> dict[str, int] | None:
+    """读取 PDF 命名目标（#id）对应的 1-based 页码；无解析库时返回 None。"""
+    try:
+        import pypdf  # type: ignore
+
+        reader = pypdf.PdfReader(str(pdf_path))
+        pages: dict[str, int] = {}
+        for name, dest in reader.named_destinations.items():
+            try:
+                pno = reader.get_destination_page_number(dest)
+            except Exception:
+                continue
+            if pno is not None and pno >= 0:
+                pages[str(name).lstrip("/")] = pno + 1
+        return pages
+    except ImportError:
+        pass
+    except Exception:
+        return None
+
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(str(pdf_path))
+        try:
+            resolved = doc.resolve_names()
+            pages = {}
+            for name, info in resolved.items():
+                pno = info.get("page") if isinstance(info, dict) else None
+                if isinstance(pno, int) and pno >= 0:
+                    pages[str(name).lstrip("/")] = pno + 1
+            return pages
+        finally:
+            doc.close()
+    except Exception:
+        return None
+
+
+def _replace_toc_placeholders(html: str, resolver) -> str:
+    return _TOC_PAGE_RE.sub(
+        lambda m: f"{m.group(1)}{resolver(m.group(2))}{m.group(4)}",
+        html,
+    )
+
+
+def _run_chrome_pdf(chrome_bin: str, html: str, out_pdf: Path) -> None:
     out_pdf.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
         src = Path(td) / "exam.html"
@@ -76,6 +124,7 @@ def render_md_text_to_pdf(md_text: str, out_pdf: Path, chrome: str | None = None
                 "--disable-gpu",
                 f"--user-data-dir={td}/profile",
                 "--no-pdf-header-footer",
+                "--generate-pdf-document-outline",
                 f"--print-to-pdf={out_pdf.resolve()}",
                 src.as_uri(),
             ],
@@ -85,6 +134,36 @@ def render_md_text_to_pdf(md_text: str, out_pdf: Path, chrome: str | None = None
         )
     if not out_pdf.exists():
         raise RuntimeError(f"Chrome 未生成 PDF：\n{r.stderr[-800:]}")
+
+
+def render_md_text_to_pdf(md_text: str, out_pdf: Path, chrome: str | None = None) -> Path:
+    """将 Markdown 文本直接渲染为 PDF（不落盘 .md 中间文件）。"""
+    html = build_html(md_text)
+    chrome_bin = find_chrome(chrome)
+    if not chrome_bin:
+        raise RuntimeError(
+            "找不到 Chrome/Chromium/Edge，请安装或通过 --chrome 参数 / CHROME_PATH 环境变量指定路径"
+        )
+    out_pdf = Path(out_pdf)
+    refs = {m.group(2) for m in _TOC_PAGE_RE.finditer(html)}
+    if refs and _has_pdf_reader():
+        pass1_html = _replace_toc_placeholders(html, lambda _ref: "P.00")
+        _run_chrome_pdf(chrome_bin, pass1_html, out_pdf)
+        pages = _extract_named_dest_pages(out_pdf)
+        if pages is not None:
+            pass2_html = _replace_toc_placeholders(
+                html, lambda ref: f"P.{pages[ref]}" if ref in pages else "—"
+            )
+            _run_chrome_pdf(chrome_bin, pass2_html, out_pdf)
+            pages2 = _extract_named_dest_pages(out_pdf)
+            if pages2 is not None and any(pages2.get(r) != pages.get(r) for r in refs):
+                pass3_html = _replace_toc_placeholders(
+                    html, lambda ref: f"P.{pages2[ref]}" if ref in pages2 else "—"
+                )
+                _run_chrome_pdf(chrome_bin, pass3_html, out_pdf)
+        return out_pdf
+
+    _run_chrome_pdf(chrome_bin, html, out_pdf)
     return out_pdf
 
 

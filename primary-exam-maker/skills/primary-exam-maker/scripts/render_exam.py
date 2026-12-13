@@ -82,8 +82,21 @@ def _format_options(opts: list[str]) -> list[str]:
     return [str(o) for o in opts]
 
 
-def build_student_md(data: dict, *, day_banner: str | None = None) -> str:
-    lines: list[str] = [f"# {data['title']}", ""]
+def build_student_md(
+    data: dict,
+    *,
+    day_banner: str | None = None,
+    heading_level: int = 1,
+    title_id: str | None = None,
+) -> str:
+    h1 = max(1, min(6, heading_level))
+    h2 = min(6, h1 + 1)
+    if h1 == 1 and not title_id:
+        title_line = f"# {data['title']}"
+    else:
+        id_attr = f' id="{html.escape(title_id, quote=True)}"' if title_id else ""
+        title_line = f'<h{h1}{id_attr} class="exam-title">{html.escape(str(data["title"]))}</h{h1}>'
+    lines: list[str] = [title_line, ""]
     banner = day_banner if day_banner is not None else data.get("plan_banner")
     if banner:
         lines.append(f'<div class="plan-day-banner">{html.escape(str(banner))}</div>')
@@ -106,7 +119,10 @@ def build_student_md(data: dict, *, day_banner: str | None = None) -> str:
         cn_no = CN_NUMS[si] if si < len(CN_NUMS) else str(si + 1)
         pts = sec.get("points")
         pts_txt = f"（共 {pts:g} 分）" if pts else ""
-        lines.append(f"## {cn_no}、{sec['name']}{pts_txt}")
+        if h1 == 1 and not title_id:
+            lines.append(f"## {cn_no}、{sec['name']}{pts_txt}")
+        else:
+            lines.append(f'<h{h2} class="exam-sec">{cn_no}、{html.escape(str(sec["name"]))}{pts_txt}</h{h2}>')
         lines.append("")
         if sec.get("instructions"):
             lines.append(sec["instructions"])
@@ -167,7 +183,13 @@ def build_student_md(data: dict, *, day_banner: str | None = None) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_answer_md(data: dict, *, compact: bool = False) -> str:
+def build_answer_md(
+    data: dict,
+    *,
+    compact: bool = False,
+    heading_level: int = 1,
+    title_id: str | None = None,
+) -> str:
     subj = data["subject"]
     subj_name = SUBJECT_NAMES.get(subj, subj)
     scope = data["scope"]
@@ -189,7 +211,15 @@ def build_answer_md(data: dict, *, compact: bool = False) -> str:
             ability_cnt[it["ability"]] += 1
             flat_items.append((qno, it))
 
-    lines: list[str] = [f"# {data['title']} · 答案与评分", ""]
+    h1 = max(1, min(6, heading_level))
+    h2_prefix = "#" * min(6, h1 + 1)
+    h3_prefix = "#" * min(6, h1 + 2)
+    if h1 == 1 and not title_id:
+        ans_title_line = f"# {data['title']} · 答案与评分"
+    else:
+        id_attr = f' id="{html.escape(title_id, quote=True)}"' if title_id else ""
+        ans_title_line = f"<h{h1}{id_attr}>{html.escape(str(data['title']))} · 答案与评分</h{h1}>"
+    lines: list[str] = [ans_title_line, ""]
     lines.append(
         f"- **孩子**：{child_nick} ｜ **学科/范围**：{subj_name} {grade_cn}年级{term_cn}（第 {units_txt} 单元）"
         f" ｜ **难度**：{diff} ｜ **总分**：{data.get('total_points') or '-'} 分"
@@ -201,7 +231,7 @@ def build_answer_md(data: dict, *, compact: bool = False) -> str:
 
     mistakes = [(qno, it["source_mistake"]) for qno, it in flat_items if it.get("source_mistake")]
     if mistakes:
-        lines.append("## 错题对应表")
+        lines.append(f"{h2_prefix} 错题对应表")
         lines.append("")
         lines.append("| 原错题 | 错因 | 变式类型 | 本卷题号 |")
         lines.append("|---|---|---|---|")
@@ -215,12 +245,12 @@ def build_answer_md(data: dict, *, compact: bool = False) -> str:
         lines.append("")
 
     if data.get("audio") and data["audio"].get("script"):
-        lines.append("## 听力原文")
+        lines.append(f"{h2_prefix} 听力原文")
         lines.append("")
         lines.append(data["audio"]["script"])
         lines.append("")
 
-    lines.append("## 答案、评分细则与讲评提示")
+    lines.append(f"{h2_prefix} 答案、评分细则与讲评提示")
     lines.append("")
 
     if compact:
@@ -230,7 +260,7 @@ def build_answer_md(data: dict, *, compact: bool = False) -> str:
     q_idx = 0
     for si, sec in enumerate(data["sections"]):
         cn_no = CN_NUMS[si] if si < len(CN_NUMS) else str(si + 1)
-        lines.append(f"### {cn_no}、{sec['name']}")
+        lines.append(f"{h3_prefix} {cn_no}、{sec['name']}")
         lines.append("")
         for _ in sec["items"]:
             qno, it = flat_items[q_idx]
@@ -292,7 +322,7 @@ def build_answer_md(data: dict, *, compact: bool = False) -> str:
 
     lines.append('<div class="pagebreak"></div>')
     lines.append("")
-    lines.append("## 家长阅卷表")
+    lines.append(f"{h2_prefix} 家长阅卷表")
     lines.append("")
     lines.append("订正流程：孩子自己订正 → 讲给家长听 → 数日后重做错题。")
     lines.append("")

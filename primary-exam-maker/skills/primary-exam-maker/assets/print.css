@@ -133,3 +133,14 @@ hr { border: 0; border-top: 0.3mm solid #000; margin: 3mm 0; }
                  margin: 1.5mm 0; font-size: 10pt; break-inside: avoid; }
 .bundle-summary-table { width: 100%; border-collapse: collapse; font-size: 9.8pt; margin: 2mm 0 4mm 0; }
 .bundle-summary-table th, .bundle-summary-table td { border: 0.25mm solid #888; padding: 1.4mm 2mm; text-align: left; }
+
+/* ---- 目录链接与合订本层级标题 ---- */
+a.toc-link { color: inherit; text-decoration: none; }
+a.toc-link:hover { text-decoration: underline; }
+.toc-page { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.toc-page-inline { color: #444; font-size: 8.8pt; white-space: nowrap; }
+.exam-title { font-size: 20pt; text-align: center; margin: 0 0 4mm; }
+.exam-sec { font-size: 14pt; margin: 6mm 0 2mm; break-after: avoid; }
+.bundle-day-heading { font-size: 14pt; margin: 0 0 3mm; padding-bottom: 1mm; border-bottom: 0.35mm solid #333; break-after: avoid; }
+h3.plan-day-head { margin: 0 0 1.5mm; font-size: 11.5pt; }
+.bundle-summary-table td.toc-page-col, .bundle-summary-table th.toc-page-col { text-align: center; white-space: nowrap; min-width: 11mm; }
