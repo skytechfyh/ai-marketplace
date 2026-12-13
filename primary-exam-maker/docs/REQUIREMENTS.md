@@ -242,7 +242,7 @@ primary-exam-maker/
 ## 10. 待办
 
 - [x] 教材来源已确定：国家中小学智慧教育平台，需登录下载，PDF 放 `textbooks-local/`（本机，已 `.gitignore`，不提交）；仅提取目录、字词表等事实性信息入库 `data/curriculum/`，不存教材正文
-- [x] 语文识字表/写字表/词语表已提取（`scripts/extract_chinese_tables.py`，四册均与教材印的“共 N 字”一致）；英语 Word lists 已提取（`scripts/extract_english_wordlist.py`，与字母顺序总索引交叉核对一致）。英语“三会/四会”区分在 PDF 文字层中读不出，待补
+- [x] 语文识字表/写字表/词语表已提取（`tools/extract_chinese_tables.py`，四册均与教材印的“共 N 字”一致）；英语 Word lists 已提取（`tools/extract_english_wordlist.py`，与字母顺序总索引交叉核对一致）。英语“三会/四会”区分在 PDF 文字层中读不出，待补
 - [x] 试卷模板已生成：`data/templates/exam_templates.json`（语数英 × 单元/期中/期末，总分 100，`scripts/validate_templates.py` 校验）；依据与局限见 `reference/exam-structure-research.md`。结构取自通用卷面的共性，不是某地官方规定
 - [x] 不做学校真卷校准：改为卷级“难度等级”（基础/标准/提高）控制卷面，见 4A-2
 - [x] 官方课标三科 PDF 已取得并 OCR（语文 109 页、数学 189 页、英语 201 页，扫描件无文字层）；英语课标附录含语音项目表、词汇表、语法项目表，可用于词汇范围核验

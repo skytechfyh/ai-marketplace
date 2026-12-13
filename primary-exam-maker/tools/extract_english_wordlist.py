@@ -2,7 +2,7 @@
 """从译林版英语电子教材 PDF 的文字层提取 Word lists（按单元的生词/短语/句型）。
 
 用法:
-    python3 -I extract_english_wordlist.py <pdf> <out.json>
+    python3 -I tools/extract_english_wordlist.py <pdf> <out.json>
 
 只输出 英文 / 中文释义 / 首次出现页码 / 是否带 * （非单元核心词），不含教材正文。
 Word lists 页首标题含 "Word lists"，自动定位；条目格式为

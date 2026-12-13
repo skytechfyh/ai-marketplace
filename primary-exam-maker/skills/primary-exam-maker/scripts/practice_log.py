@@ -47,6 +47,42 @@ def save_log(child_id: str, data: dict) -> None:
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def append_simple_record(
+    child_id: str,
+    *,
+    subject: str,
+    score: float,
+    total: float,
+    rec_date: str | None = None,
+    exam_id: str = "",
+    kind: str = "plan_checkin",
+    plan_id: str = "",
+    plan_day: int | None = None,
+) -> dict:
+    """供 study_plan checkin 反向写入一条轻量成绩记录。"""
+    if total <= 0 or score < 0 or score > total + 1e-9:
+        raise ValueError(f"得分 {score} / 总分 {total} 不合法")
+    entry: dict = {
+        "date": rec_date or date.today().isoformat(),
+        "exam_id": exam_id,
+        "subject": subject,
+        "kind": kind,
+        "scope": {},
+        "total": clean_num(total),
+        "score": clean_num(score),
+        "units": {},
+        "items": [],
+    }
+    if plan_id:
+        entry["plan_id"] = plan_id
+    if plan_day is not None:
+        entry["plan_day"] = plan_day
+    log = load_log(child_id)
+    log["entries"].append(entry)
+    save_log(child_id, log)
+    return entry
+
+
 def resolve_child(query: str) -> dict:
     data = load_store()
     c = find_child(data, query)
@@ -162,6 +198,10 @@ def cmd_record(args) -> int:
     if item_count is not None:
         entry["item_count"] = item_count
         entry["correct_count"] = correct_count
+    if args.plan:
+        entry["plan_id"] = args.plan
+    if args.plan_day is not None:
+        entry["plan_day"] = args.plan_day
 
     log = load_log(c["id"])
     log["entries"].append(entry)
@@ -178,6 +218,22 @@ def cmd_record(args) -> int:
             f"MISTAKES: 新增 {sync_summary['added']} 题，合并 {sync_summary['merged']} 题"
             f"（{sync_summary['bank_path']}）"
         )
+    if args.plan or args.plan_day is not None:
+        # 延迟导入以防与 study_plan.py 顶层导入 practice_log.load_log 形成循环依赖
+        from study_plan import record_plan_activity
+
+        plan_res = record_plan_activity(
+            c["id"],
+            plan_id=args.plan,
+            day_no=args.plan_day,
+            exam_id=exam_id,
+            subject=subject,
+            score=score,
+            total=total,
+            rec_date=rec_date,
+            auto_checkin=True,
+        )
+        print(f"PLAN: {plan_res['plan_id']} Day {plan_res['day_no']} -> {plan_res['status']}")
     return 0
 
 
@@ -346,6 +402,8 @@ def main() -> int:
     p_rec.add_argument("--kind", help="练习类型")
     p_rec.add_argument("--exam-id", help="试卷 ID")
     p_rec.add_argument("--date", help="记录日期（默认今天，YYYY-MM-DD）")
+    p_rec.add_argument("--plan", help="关联学习计划 ID（不传配合 --plan-day 时取最新计划）")
+    p_rec.add_argument("--plan-day", type=int, help="关联学习计划的第 N 天并自动打卡")
     p_rec.set_defaults(func=cmd_record)
 
     p_stats = sub.add_parser("stats", help="查看练习统计")

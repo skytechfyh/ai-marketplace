@@ -184,6 +184,7 @@ def build_lianxian_items(words: list[dict], count: int, r: random.Random, unit_r
         "scoring_rules": f"每条线正确得 1 分，共 {n_pairs} 条。",
         "hint": "读一读左边的词，再找到右边对应的项，用铅笔连一条线。",
         "knowledge_points": ["待归类"],
+        "needs_completion": True,
     }]
 
 
@@ -313,6 +314,7 @@ def build_caizimi_items(chars: list[dict], count: int, r: random.Random) -> list
             "scoring_rules": "猜对得 1 分。",
             "hint": f"把谜面分成几个部分，分别想想每部分像什么字，再组合起来。答案是「{ans}」。",
             "knowledge_points": ["待归类"],
+            "needs_completion": True,
         })
     return items
 
@@ -346,6 +348,7 @@ def build_tupian_xuanzi_items(words: list[dict], count: int, r: random.Random, a
             "scoring_rules": "选对得 1 分。",
             "hint": f"看看图里画了什么，再想想哪个字放进括号里意思最通顺。答案是「{answer_char}」。",
             "knowledge_points": ["待归类"],
+            "needs_completion": True,
         })
     return items
 

@@ -465,6 +465,224 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         ]
         rep.add("找朋友真实词表反推无占位", PASS if (z_items and not bad_z) else FAIL, ", ".join(bad_z))
 
+    # 7) 学习计划：复习计划 + 跨学期新知预习（二上→二下）+ 三上语英 + 打卡顺延
+    # 7a) 复习计划（显式指定 g2_up 以对齐测试宝的数学 U2 / 语文 U1 记录，验证薄弱单元与错题联动）
+    rev_cmd = [
+        sys.executable, str(SCRIPTS / "study_plan.py"), "create",
+        "--child", "测试宝", "--mode", "review", "--grade", "2", "--term", "up",
+        "--subjects", "math,chinese", "--days", "7", "--start-date", "2026-11-10", "--json",
+    ]
+    if not with_pdf:
+        rev_cmd.append("--md-only")
+    else:
+        rev_cmd.append("--keep-md")
+    c_rev, o_rev = run(rev_cmd, env=env)
+    ok_rev = False
+    if c_rev == 0:
+        rev_out = json.loads(o_rev)
+        rev_plan = json.loads(Path(rev_out["plan_file"]).read_text(encoding="utf-8"))
+        weak_pairs = {(w["subject"], w["unit"]) for w in rev_plan.get("diagnostics", {}).get("weak_units", [])}
+        art = rev_out["artifacts"]["plan"] or {}
+        art_file = art.get("pdf" if with_pdf else "md")
+        ok_rev = (
+            ("math", 2) in weak_pairs and ("chinese", 1) in weak_pairs
+            and rev_plan["diagnostics"]["active_mistakes"] >= 1
+            and bool(art_file and Path(art_file).exists())
+        )
+    rep.add("复习计划联动薄弱单元与错题", PASS if ok_rev else FAIL, o_rev.strip().splitlines()[-1] if o_rev.strip() else "")
+
+    # 7b) 跨学期新知预习：新建 2025 年入学孩子，在 2026-11-10 固定为二上，--next-term 自动推导二下并生成导学单
+    c_add2, _ = run([
+        sys.executable, str(SCRIPTS / "profile.py"), "add",
+        "--id", "erbao", "--nickname", "二上宝", "--enrollment-year", "2025",
+    ], env=env)
+    run([
+        sys.executable, str(SCRIPTS / "profile.py"), "update",
+        "二上宝", "--subject", "math", "--current-unit", "3",
+    ], env=env)
+    prev_cmd = [
+        sys.executable, str(SCRIPTS / "study_plan.py"), "create",
+        "--child", "二上宝", "--mode", "preview", "--next-term",
+        "--days", "10", "--start-date", "2026-11-10", "--with-guide", "--json",
+    ]
+    if not with_pdf:
+        prev_cmd.append("--md-only")
+    else:
+        prev_cmd.append("--keep-md")
+    c_prev, o_prev = run(prev_cmd, env=env)
+    ok_prev = False
+    prev_plan_id = None
+    if c_add2 == 0 and c_prev == 0:
+        p_out = json.loads(o_prev)
+        prev_plan_id = p_out["plan_id"]
+        p_data = json.loads(Path(p_out["plan_file"]).read_text(encoding="utf-8"))
+        guide_art = p_out["artifacts"]["guide"] or {}
+        guide_md_path = Path(p_out["plan_file"]).parent / f"{prev_plan_id}_预习导学单.md"
+        guide_target = guide_art.get("pdf" if with_pdf else "md")
+        _, prof_out = run([sys.executable, str(SCRIPTS / "profile.py"), "get", "二上宝", "--date", "2026-11-10"], env=env)
+        prof_json = json.loads(prof_out)
+        has_cn_chars = any(
+            t.get("detail", {}).get("writing") or t.get("detail", {}).get("literacy")
+            for d in p_data["days"] for t in d["tasks"] if t["subject"] == "chinese"
+        )
+        has_math_pages = any(
+            t.get("page_span") for d in p_data["days"] for t in d["tasks"] if t["subject"] == "math"
+        )
+        guide_has_tzg = guide_md_path.exists() and "{{tianzige" in guide_md_path.read_text(encoding="utf-8")
+        ok_prev = (
+            p_data["relation"] == "ahead"
+            and p_data["target"]["grade"] == 2 and p_data["target"]["term"] == "down"
+            and prof_json["subjects"]["math"]["current_unit"] == 3
+            and has_cn_chars and has_math_pages
+            and bool(guide_target and Path(guide_target).exists()) and guide_has_tzg
+        )
+    rep.add("跨学期预习(二上→二下)与导学单", PASS if ok_prev else FAIL, o_prev.strip().splitlines()[-1] if o_prev.strip() else "")
+
+    # 7c) 三年级预习：验证三上语文 section=null 字表映射 + 英语词表
+    g3_cmd = [
+        sys.executable, str(SCRIPTS / "study_plan.py"), "create",
+        "--child", "二上宝", "--mode", "preview", "--grade", "3", "--term", "up",
+        "--subjects", "chinese,english", "--units", "1-2", "--days", "6",
+        "--start-date", "2026-11-10", "--with-guide", "--md-only", "--json",
+    ]
+    c_g3, o_g3 = run(g3_cmd, env=env)
+    ok_g3 = False
+    if c_g3 == 0:
+        g3_out = json.loads(o_g3)
+        g3_data = json.loads(Path(g3_out["plan_file"]).read_text(encoding="utf-8"))
+        has_g3_cn = any(
+            t.get("detail", {}).get("writing") and t.get("detail", {}).get("literacy")
+            for d in g3_data["days"] for t in d["tasks"] if t["subject"] == "chinese"
+        )
+        has_g3_en = any(
+            t.get("detail", {}).get("words") and t.get("detail", {}).get("focus")
+            for d in g3_data["days"] for t in d["tasks"] if t["subject"] == "english"
+        )
+        ok_g3 = has_g3_cn and has_g3_en
+    rep.add("三上语文(section:null)与英语预习", PASS if ok_g3 else FAIL, o_g3.strip().splitlines()[-1] if o_g3.strip() else "")
+
+    # 7d) 二年级英语边界拦截
+    c_en2, o_en2 = run([
+        sys.executable, str(SCRIPTS / "study_plan.py"), "create",
+        "--child", "二上宝", "--mode", "preview", "--grade", "2", "--term", "down",
+        "--subjects", "english", "--no-render",
+    ], env=env)
+    rep.add("二年级英语预习提示拦截", PASS if (c_en2 != 0 and "三年级上册" in o_en2) else FAIL, o_en2.strip())
+
+    # 7e) 打卡、顺延与查询
+    ok_ops = False
+    if prev_plan_id:
+        c_chk, _ = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "checkin",
+            "--child", "二上宝", "--plan", prev_plan_id, "--day", "1-2", "--status", "done",
+        ], env=env)
+        c_def, _ = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "defer",
+            "--child", "二上宝", "--plan", prev_plan_id, "--shift", "2",
+        ], env=env)
+        c_lst, o_lst = run([sys.executable, str(SCRIPTS / "study_plan.py"), "list", "--child", "二上宝"], env=env)
+        c_shw, o_shw = run([sys.executable, str(SCRIPTS / "study_plan.py"), "show", "--child", "二上宝", "--plan", prev_plan_id, "--json"], env=env)
+        if c_chk == 0 and c_def == 0 and c_lst == 0 and c_shw == 0:
+            shw = json.loads(o_shw)
+            lst = json.loads(o_lst)
+            ok_ops = (
+                shw["days"][0]["status"] == "done" and shw["days"][1]["status"] == "done"
+                and shw["days"][2]["date"] == "2026-11-14"
+                and shw["schedule"]["end_date"] == "2026-11-21"
+                and len(lst["plans"]) >= 2
+            )
+    rep.add("学习计划打卡、顺延与列表查询", PASS if ok_ops else FAIL)
+
+    # 7f) 趣味汉字未补全骨架硬拦截（lianxian 含 needs_completion/占位符必须被 validate_exam.py 拦截）
+    gamified_skel = tmp / "gamified_skeleton.json"
+    c_gsk, _ = run([
+        sys.executable, str(SCRIPTS / "generate_gamified_chinese.py"),
+        "--grade", "2", "--term", "up", "--units", "1", "--type", "lianxian", "--count", "2",
+        "-o", str(gamified_skel),
+    ])
+    c_val_sk, o_val_sk = run([sys.executable, "-I", str(SCRIPTS / "validate_exam.py"), str(gamified_skel)])
+    ok_7f = c_gsk == 0 and c_val_sk != 0 and ("needs_completion" in o_val_sk or "占位符" in o_val_sk)
+    rep.add("趣味汉字未补全骨架硬拦截", PASS if ok_7f else FAIL, o_val_sk.strip().splitlines()[-1] if o_val_sk.strip() else "")
+
+    # 7g) 假期双轨模式（holiday）：stages 划分、导学单只含预习日、绝不覆盖孩子档案 current_unit
+    _, prof_before_raw = run([sys.executable, str(SCRIPTS / "profile.py"), "list"], env=env)
+    c_hol, o_hol = run([
+        sys.executable, str(SCRIPTS / "study_plan.py"), "create",
+        "--child", "二上宝", "--mode", "holiday", "--grade", "2", "--term", "up", "--units", "1-2",
+        "--review-days", "3", "--preview-days", "3", "--start-date", "2026-12-20",
+        "--with-guide", "--md-only", "--json",
+    ], env=env)
+    _, prof_after_raw = run([sys.executable, str(SCRIPTS / "profile.py"), "list"], env=env)
+    ok_7g = False
+    hol_plan_id = None
+    hol_plan_file = None
+    if c_hol == 0:
+        hol_out = json.loads(o_hol)
+        hol_plan_id = hol_out["plan_id"]
+        hol_plan_file = Path(hol_out["plan_file"])
+        hol_data = json.loads(hol_plan_file.read_text(encoding="utf-8"))
+        guide_md_p = Path((hol_out.get("artifacts", {}).get("guide") or {}).get("md") or "")
+        guide_txt = guide_md_p.read_text(encoding="utf-8") if guide_md_p.exists() else ""
+        ok_7g = (
+            len(hol_data.get("stages", [])) == 2
+            and hol_data["days"][0].get("stage") == "review"
+            and hol_data["days"][3].get("stage") == "preview"
+            and "## Day 4 ·" in guide_txt
+            and "## Day 1 ·" not in guide_txt
+            and prof_before_raw == prof_after_raw
+        )
+    rep.add("假期双轨模式与导学单预习过滤", PASS if ok_7g else FAIL, o_hol.strip().splitlines()[-1] if o_hol.strip() else "")
+
+    # 7h) 计划材料批量物化（materialize --md-only）
+    ok_7h = False
+    if hol_plan_id and hol_plan_file:
+        c_mat, o_mat = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "materialize",
+            "--child", "二上宝", "--plan", hol_plan_id, "--days", "1,4", "--md-only", "--json",
+        ], env=env)
+        if c_mat == 0:
+            mat_out = json.loads(o_mat)
+            hol_after_mat = json.loads(hol_plan_file.read_text(encoding="utf-8"))
+            d1_mats = hol_after_mat["days"][0].get("materials") or []
+            d4_mats = hol_after_mat["days"][3].get("materials") or []
+            ok_7h = (
+                mat_out.get("generated_count", 0) >= 2
+                and bool(d1_mats) and bool(d4_mats)
+                and "materials_summary" in hol_after_mat
+                and isinstance(hol_after_mat.get("manual_tasks"), list)
+                and Path(d1_mats[0]["student_md"]).exists()
+            )
+    rep.add("学习计划材料批量物化(materialize)", PASS if ok_7h else FAIL)
+
+    # 7i) 双向联动：study_plan checkin -> practice_log & practice_log record -> study_plan
+    ok_7i = False
+    if hol_plan_id and hol_plan_file:
+        c_chk_s, o_chk_s = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "checkin",
+            "--child", "二上宝", "--plan", hol_plan_id, "--day", "1",
+            "--subject", "math", "--score", "9", "--total", "10", "--exam-id", "hol_d1",
+        ], env=env)
+        c_rec_s, o_rec_s = run([
+            sys.executable, str(SCRIPTS / "practice_log.py"), "record",
+            "--child", "二上宝", "--subject", "chinese", "--score", "8", "--total", "10",
+            "--exam-id", "hol_d4", "--plan", hol_plan_id, "--plan-day", "4",
+        ], env=env)
+        plog_erbao = reg_home / "children" / "erbao" / "practice_log.json"
+        if c_chk_s == 0 and c_rec_s == 0 and plog_erbao.exists():
+            plog_data = json.loads(plog_erbao.read_text(encoding="utf-8"))
+            hol_synced = json.loads(hol_plan_file.read_text(encoding="utf-8"))
+            has_log_link = any(
+                e.get("plan_id") == hol_plan_id and e.get("plan_day") == 1 and e.get("exam_id") == "hol_d1"
+                for e in plog_data.get("entries", [])
+            )
+            has_plan_d1 = any(a.get("exam_id") == "hol_d1" for a in hol_synced["days"][0].get("activities", []))
+            has_plan_d4 = (
+                hol_synced["days"][3].get("status") == "done"
+                and any(a.get("exam_id") == "hol_d4" for a in hol_synced["days"][3].get("activities", []))
+            )
+            ok_7i = ("PLAN:" in o_rec_s) and has_log_link and has_plan_d1 and has_plan_d4
+    rep.add("学习计划与练习记录双向联动", PASS if ok_7i else FAIL)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

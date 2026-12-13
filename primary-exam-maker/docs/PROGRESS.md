@@ -1,7 +1,7 @@
 # primary-exam-maker 开发进度
 
-> 最后更新：2026-11-12。需求见 `REQUIREMENTS.md`；本文记录做到哪、下次从哪继续。
-> **状态：数据底座 100% 完成（10 册知识点目录 463 个）；P0 骨架 + P1 生成器/核验/规划全部完成并端到端验证；已补 3 份黄金样例与回归测试脚本；已双端化（Claude Code + Perch 均可加载）。版本 0.2.0。**
+> 最后更新：2026-12-13。需求见 `REQUIREMENTS.md`；本文记录做到哪、下次从哪继续。
+> **状态：数据底座 100% 完成（10 册知识点目录 463 个）；P0 骨架 + P1/P2/P3 核心能力全部落地（含假期双轨学习计划、每日练习物化、`practice_log` 双向联动、5 份黄金样例与回归 `7a–7i`）；3 个离线构建工具已迁至 `tools/` 控制技能文件配额；版本 0.5.0。**
 
 ## 一、已完成
 
@@ -12,7 +12,7 @@
 ### P0 骨架与技能入口
 - `skills/primary-exam-maker/SKILL.md`：**双端化**——Perch 用 kebab-case `metadata`（`surface-gui` / `surface-cli` / `trigger-hints` / `preferred-tools`），Claude Code 用标准 `name` + `description`；路径改为运行时解析 `$SKILL_DIR`，不再有自造占位符
 - `REFERENCE.md`：档案、JSON schema、指令、渲染与核验规范（全部命令改为 `"$SKILL_DIR/scripts/..."` 绝对路径写法）
-- `.claude-plugin/plugin.json`（0.2.0，含 `$schema` + `license`），已同步注册到 `.claude-plugin/marketplace.json` 及仓库根 `CLAUDE.md`
+- `.claude-plugin/plugin.json`（0.5.0，含 `$schema` + `license`），已同步注册到 `.claude-plugin/marketplace.json` 及根目录 `AGENTS.md`/`package.json`
 - `scripts/profile.py`：孩子档案管理（`~/.primary-exam/`，入学年份+学期起止推算年级/册次，教材 `verified_on` 180 天时效检查）
 - `scripts/validate_exam.py`：试卷中间格式 JSON 校验（总分 100、分值一致、基础卷禁拔高、缺图拒绝、超纲单元/知识点检查、题干去重、指令参数干跑）
 - `scripts/render_exam.py`：JSON → 分离的 `<stem>_试卷.md` 与 `<stem>_答案与评分.md`（含分值/能力分布、错题对照表、讲评提示、按学科定制错因勾选的家长阅卷表），支持 `--pdf` 一键出 PDF
@@ -27,11 +27,13 @@
 | 试卷模板 | `templates/exam_templates.json` | 语数英 × 单元/期中/期末，18 个模板，总分 100，含 3 档难度比例 |
 | 知识点目录 | `knowledge/<subject>/<subject>_g<grade>_<up\|down>.json` | **十册全部完成，共 463 个**：数学 159（35/41/45/38）、语文 220（51/53/59/57）、英语 84（42/42）；`validate_knowledge.py` 0 errors，页码全部落在教材 PDF 范围内 |
 
-### 脚本（`skills/primary-exam-maker/scripts/`，18 个，3642 行）
-- `extract_chinese_tables.py`：语文字表提取（二下的识字表/写字表页首无标题，需 `--pages literacy=118,writing=122,words=125`）
-- `extract_english_wordlist.py`：英语词表提取
-- `normalize_english_wordlist.py`（新增）：给词表补 `en_primary` 主词形，修掉 `Mr (AmE Mr.)` 这类条目被整串当听写答案的问题；幂等，`--check` 只报告
-- `ocr_pdf_pages.py`：扫描版 PDF 指定页 OCR（Apple Vision，仅 macOS）
+### 脚本与离线工具
+- **离线构建工具（`primary-exam-maker/tools/`，不计入技能 50 文件配额）**：
+  - `tools/extract_chinese_tables.py`：语文字表提取（二下的识字表/写字表页首无标题，需 `--pages literacy=118,writing=122,words=125`）
+  - `tools/extract_english_wordlist.py`：英语词表提取
+  - `tools/ocr_pdf_pages.py`：扫描版 PDF 指定页 OCR（Apple Vision，仅 macOS）
+- **技能运行时脚本（`skills/primary-exam-maker/scripts/`）**：
+  - `normalize_english_wordlist.py`：给词表补 `en_primary` 主词形，修掉 `Mr (AmE Mr.)` 这类条目被整串当听写答案的问题；幂等，`--check` 只报告
 - `validate_templates.py`：模板总分 = 100 等校验（已做反向测试）
 - `validate_knowledge.py`：知识点目录校验
 - `profile.py`、`validate_exam.py`、`directives.py`、`render_pdf.py`、`render_exam.py`：P0 骨架脚本（已做正反向与 PDF 版式目视验证）
@@ -40,17 +42,21 @@
 - `verify_exam.py`（P1）：学科内容核验——数学纯算式复算、英语选项/词表、语文词语表/字表范围；已做错误注入测试
 - `plan_exam.py`（P1/F3–F5）：组卷规划，输出模板大题结构、分值、范围知识点、字词范围与组卷提醒
 - `plan_kp_drill.py`（P1/F8）：知识点专项梯度规划（理解 15% / 基础练 40% / 变式 30% / 综合 15%）
-- `run_golden.py`（新增）：黄金样例回归测试，跑 validate → verify → render 全链路 + 产物断言（孩子卷无答案泄漏、答案卷含阅卷表、PDF 产出），另含数据层校验、规划脚本冒烟、生成器冒烟
-- `check_portability.py`（新增）：双端加载校验（plugin.json `$schema`/字段、SKILL.md frontmatter 与 metadata 键名、Perch 资源配额、路径可移植性）
+- `run_golden.py`：黄金样例与回归测试（`check_data_layer`、`check_planners`、5 份黄金样例全链路、生成器冒烟含 `zhaopengyou`、以及 `7a–7i` 学情/错题/计划/物化/双向联动/趣味汉字骨架拦截回归）
+- `study_plan.py` + `study_plan_render.py`（新增模块化拆分）：支持 `review`/`preview`/`holiday` 三模式（`--mode holiday` 生成 `stages`、预习导学单只含 `preview` 日）、`materialize` 批量物化每日口算/听写/练习与 PDF、以及与 `practice_log.py`（懒导入防环）的双向记分打卡同步
+- `validate_exam.py`：新增 `needs_completion is True` 与 `待补·`/`待模型补全`/`待补充` 占位符硬拦截
+- `check_portability.py`：双端加载校验（plugin.json `$schema`/字段、SKILL.md frontmatter 与 metadata 键名、Perch 资源配额、路径可移植性）
 
 ### 测试（`tests/golden/`，放在插件根目录以避开 Perch 的 50 文件资源配额）
 | 样例 | 覆盖 |
 |---|---|
 | `math_g2_up_u1_unit.json` | 二上数学第 1 单元标准卷，100 分 6 大题 39 题；14 题数学复算通过 |
+| `math_g2_up_midterm.json` | 二上数学期中标准卷 |
 | `chinese_g2_up_mistake.json` | 语文错题定向专项（F1），含 `source_mistake` 映射，验证答案卷“原错题→错因→本卷题号”对照表 |
+| `chinese_g3_down_final.json` | 三下语文期末卷 |
 | `math_g2_down_diagnostic.json` | 起始诊断卷（`kind: diagnostic`），验证诊断卷豁免 100 分与超纲检查 |
-
-`python3 scripts/run_golden.py`：**59 项全部通过**（含 4 个生成器冒烟 + 3 份黄金样例全链路 + 3 个规划脚本）。
+| `english_g3_up_u1_unit.json` | 三上英语 Unit 1 标准卷（100 分，听力/字母/交际/阅读/抄写，`--strict` 0 error 0 warning） |
+| `math_g2_up_kp_drill.json` | 二上数学第 1 单元知识点梯度专项（`kind: topic`，50 分 4 梯度，`--strict` 0 error 0 warning） |
 
 ### 双端可用性（已实测）
 - **Perch**：`~/.perch/skills/primary-exam-maker` 已软链到本仓库 skill 目录。按 Perch 的 `discoverSkillFiles` / `parseUserSkillManifest` 逻辑复刻验证：`RESULT: LOADABLE`，0 错误，`surface.gui=supported`、`surface.cli=supported`，14 条 trigger-hints 全部解析，body 6170 字节（上限 64000）
@@ -59,7 +65,7 @@
 
 ### 外部资料（本机，不提交）
 - `textbooks-local/`：10 本教材 PDF（智慧教育平台，需登录下载）
-- `textbooks-local/curriculum-standards/`：教育部官网三科课标 PDF（扫描件，无文字层）。已 OCR 的页：语文 13–58；数学 17–21、23–58、86–90、95–98、185–189；英语 19–53、59–75、87–149。OCR 输出在 `/tmp/ocr/`，换会话后可能丢失，需要时用 `ocr_pdf_pages.py` 重跑
+- `textbooks-local/curriculum-standards/`：教育部官网三科课标 PDF（扫描件，无文字层）。已 OCR 的页：语文 13–58；数学 17–21、23–58、86–90、95–98、185–189；英语 19–53、59–75、87–149。OCR 输出在 `/tmp/ocr/`，换会话后可能丢失，需要时用 `primary-exam-maker/tools/ocr_pdf_pages.py` 重跑
 - 换电脑需重新下载这些 PDF（教材需登录；课标地址见下）
 
 ## 二、关键决定（别再重新讨论）

@@ -1,10 +1,10 @@
 ---
 name: primary-exam-maker
-description: Generate printable primary school practice sheets, unit/midterm/final exams, oral math cards, dictations, and separated parent answer keys with grading tables in Chinese, Math, and English (Grades 2-3). Use when the user asks to create exams, oral math sheets, dictations, mistake-targeted practice, knowledge-point drills, or manage child study profiles.
+description: Generate printable primary school practice sheets, unit/midterm/final exams, oral math cards, dictations, review/preview study plans (including cross-term ahead-of-schedule preview guides), and separated parent answer keys with grading tables in Chinese, Math, and English (Grades 2-3). Use when the user asks to create exams, oral math sheets, dictations, mistake-targeted practice, knowledge-point drills, review/preview study plans, or manage child study profiles.
 metadata:
   surface-gui: supported
   surface-cli: supported
-  trigger-hints: 出试卷, 出题, 单元测验, 期中卷, 期末卷, 口算卡, 听写单, 错题专项, 知识点专项, 打印练习卷, 孩子档案, primary exam, printable worksheet, dictation sheet
+  trigger-hints: 出试卷, 出题, 单元测验, 期中卷, 期末卷, 口算卡, 听写单, 错题专项, 知识点专项, 打印练习卷, 孩子档案, 复习计划, 预习计划, 学习计划, 寒暑假计划, 下册预习, 新知识预习, 预习导学单, primary exam, printable worksheet, dictation sheet, study plan, review plan, preview plan
   preferred-tools: bash, readLocalFile, writeLocalFile, glob, grep, read_document, visionInspect
 ---
 
@@ -85,7 +85,7 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
   - 按错题题号：`python3 "$SKILL_DIR/scripts/practice_log.py" record --child <称呼> --exam-json <子目录/exam.json> --wrong-nos "2,5" --sync-mistakes`
   - 按逐题对错：`python3 "$SKILL_DIR/scripts/practice_log.py" record --child <称呼> --exam-json <子目录/exam.json> --results "1,0,1,1,0" --sync-mistakes`
   - 按逐题实得分：`python3 "$SKILL_DIR/scripts/practice_log.py" record --child <称呼> --exam-json <子目录/exam.json> --scores "4,0,5,6,2.5" --sync-mistakes`
-  - 简单记录（只记总分）：`python3 "$SKILL_DIR/scripts/practice_log.py" record --child <称呼> --subject math --total 100 --score 92.5`
+  - 简单记录（只记总分）：`python3 "$SKILL_DIR/scripts/practice_log.py" record --child <称呼> --subject math --total 100 --score 92.5 [--plan <plan_id> --plan-day 1]`
 - **错题本与间隔复习**（统一保存在 `~/.primary-exam/children/<id>/mistakes.json`）：
   - 单题入库（同题自动合并计数）：`python3 "$SKILL_DIR/scripts/mistake_bank.py" add --child <称呼> --subject math --stem "..." --wrong-answer "..." --correct-answer "..." --error-type "..."`
   - 单独从试卷批量入库：`python3 "$SKILL_DIR/scripts/mistake_bank.py" add-from-exam --child <称呼> --exam-json <exam.json> --wrong-nos "2,5"`（也支持 `--results` / `--scores`）
@@ -95,9 +95,28 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 - **查看学情**：`practice_log.py stats --child <称呼> [--subject math]`、`weak-points --child <称呼> [--subject math]`（按学科隔离单元，不跨科混淆）、`mistake_bank.py stats --child <称呼>`。
 - **进度报告 PDF**：`python3 "$SKILL_DIR/scripts/generate_progress_report.py" --child <称呼> [--last 14] [--subject math]`，默认直接渲染含条形图的 PDF 到 `~/.primary-exam/children/<id>/reports/<日期>_学习进度报告.pdf`。
 
+### 9. 复习计划、预习计划与假期双轨计划（`scripts/study_plan.py`）
+支持生成结构化、可打卡、可打印 A4 PDF 的多日学习计划（自动隔离保存在 `~/.primary-exam/children/<id>/plans/<plan_id>/`）：
+- **先确认关键参数**：**孩子 / 模式**（复习 `review`、预习 `preview` 或假期双轨 `holiday`）**/ 目标册次**（本学期或跨学期，如二上预习二下、二下预习三上）**/ 学科 / 总天数与每日时长 / 休息日**。
+- **复习计划（`--mode review`）**：自动读取该孩子的薄弱单元（`practice_log.py`）与到期/未掌握错题（`mistake_bank.py`），按「基础梳理 → 错题清零与专项突破 → 模拟自测 → 考前回归」分阶段排期：
+  `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode review --subjects math,chinese --days 7 [--to-current]`
+- **跨学期新知识预习（`--mode preview` + `--next-term` 或显式 `--grade/--term`）**：
+  - 如孩子当前在二上、想预习二下新知识（**不改动孩子档案的当前学期进度**）：
+    `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode preview --next-term --days 14 --with-guide`
+  - 也可显式指定目标册次（如二下孩子提前预习三上含英语启蒙）：
+    `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode preview --grade 3 --term up --subjects math,chinese,english --days 14 --with-guide`
+- **假期双轨计划（`--mode holiday`，一份计划无缝衔接「本学期巩固复习 + 下一学期新知预习」）**：
+  - `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode holiday --review-days 7 --preview-days 7 [--preview-grade 3 --preview-term up --preview-subjects math,chinese,english] --with-guide`
+  - 在 `plan.json` 中生成 `stages`（复习与预习两段独立边界），每日标记 `stage: "review" | "preview"`，`--with-guide` 仅渲染预习日导学单，且**绝不修改**孩子档案中的 `current_unit`。
+- **每日练习物化与双向打卡联动**：
+  - 批量物化每日材料：`python3 "$SKILL_DIR/scripts/study_plan.py" materialize --child <称呼> [--days 1-3] [--md-only]`，自动调用口算/听写/每日练习脚本与 `render_exam.py` 输出到 `plans/<plan_id>/materials/day_<NN>/`，并汇总 `manual_tasks`。
+  - 双向记分打卡：`study_plan.py checkin --day 1 --subject math --score 9 --total 10` 会同步写入 `practice_log.json`；反之 `practice_log.py record --plan <plan_id> --plan-day 1` 会自动回写计划 `activities` 并打卡 `done`。
+- **日常操作**：`study_plan.py show --child <称呼> --today` 查看当日任务；`study_plan.py defer --child <称呼> --shift 1 --rerender` 顺延；`study_plan.py render --child <称呼> --guide [--days 1-5]` 重渲导学单。
+
 ## 关键约束
 - 个人数据与产物统一按孩子隔离存放在 `~/.primary-exam/children/<id>/`（**绝不写入插件仓库**）：
   - `exams/<exam_id>/`：每次出卷独立子目录（`exam.json` + `<exam_id>_试卷.pdf` + `<exam_id>_答案与评分.pdf`，听写音频同放此处）
+  - `plans/<plan_id>/`：每次学习计划独立子目录（`plan.json` + `<plan_id>_学习计划.pdf`，预习计划含 `<plan_id>_预习导学单.pdf`）
   - `reports/`：错题本 PDF 与学习进度报告 PDF
   - `practice_log.json`、`mistakes.json`：学情与错题持久化记录
 - 所有几何/钟表/统计图必须通过 `figure` 字段或 `{{fig_...}}` 指令由代码生成，禁止手写不准确的描述替代配图。

@@ -1,0 +1,195 @@
+{
+  "schema": 1,
+  "exam_id": "golden-math-g2-up-kp-drill",
+  "created_at": "2026-12-13",
+  "child": {},
+  "subject": "math",
+  "kind": "topic",
+  "title": "二年级数学上册 · 第 1 单元表内乘法知识点专项（黄金样例）",
+  "scope": {
+    "grade": 2,
+    "term": "up",
+    "units": [1],
+    "textbook_edition": "苏教版"
+  },
+  "difficulty_level": "standard",
+  "total_points": 50,
+  "suggested_minutes": 20,
+  "sections": [
+    {
+      "id": "understand",
+      "name": "一、概念理解（理解梯度）",
+      "points": 8,
+      "instructions": "理解乘法的意义与算式各部分名称。",
+      "items": [
+        {
+          "id": "u1",
+          "no": 1,
+          "stem": "4 个 3 相加用乘法算式表示可以写成 4 × 3 或（   ）。",
+          "type": "填空",
+          "points": 4,
+          "unit": 1,
+          "ability": "理解",
+          "tier": "基础",
+          "answer": "3 × 4",
+          "scoring_rules": "写出 3 × 4 得 4 分。",
+          "hint": "几个相同加数相加，两个乘数交换位置积不变。",
+          "knowledge_points": ["M2U-1-01", "M2U-1-03"]
+        },
+        {
+          "id": "u2",
+          "no": 2,
+          "stem": "在乘法算式 2 × 6 = 12 中，2 和 6 叫作（   ），12 叫作（   ）。",
+          "type": "填空",
+          "points": 4,
+          "unit": 1,
+          "ability": "了解",
+          "tier": "基础",
+          "answer": "乘数；积",
+          "scoring_rules": "每空 2 分，答对乘数与积各得 2 分。",
+          "hint": "乘号两边的数叫乘数，得数叫积。",
+          "knowledge_points": ["M2U-1-02"]
+        }
+      ]
+    },
+    {
+      "id": "basic",
+      "name": "二、基础巩固（基础练梯度）",
+      "points": 16,
+      "instructions": "熟练运用 1～6 的乘法口诀及 0 的乘法进行基础计算。",
+      "columns": 2,
+      "items": [
+        {
+          "id": "b1",
+          "no": 3,
+          "stem": "5 × 4 = ______",
+          "type": "口算",
+          "points": 4,
+          "unit": 1,
+          "ability": "掌握",
+          "tier": "基础",
+          "answer": "20",
+          "scoring_rules": "得数正确得 4 分。",
+          "hint": "用口诀“四五二十”。",
+          "knowledge_points": ["M2U-1-05"]
+        },
+        {
+          "id": "b2",
+          "no": 4,
+          "stem": "6 × 3 = ______",
+          "type": "口算",
+          "points": 4,
+          "unit": 1,
+          "ability": "掌握",
+          "tier": "基础",
+          "answer": "18",
+          "scoring_rules": "得数正确得 4 分。",
+          "hint": "用口诀“三六十八”。",
+          "knowledge_points": ["M2U-1-06"]
+        },
+        {
+          "id": "b3",
+          "no": 5,
+          "stem": "0 × 5 = ______",
+          "type": "口算",
+          "points": 4,
+          "unit": 1,
+          "ability": "理解",
+          "tier": "基础",
+          "answer": "0",
+          "scoring_rules": "得数正确得 4 分。",
+          "hint": "0 乘任何数都得 0。",
+          "knowledge_points": ["M2U-1-04"]
+        },
+        {
+          "id": "b4",
+          "no": 6,
+          "stem": "补充口诀：四（   ）二十四；五五（   ）。",
+          "type": "填空",
+          "points": 4,
+          "unit": 1,
+          "ability": "理解",
+          "tier": "基础",
+          "answer": "六；二十五",
+          "scoring_rules": "每空 2 分，共 4 分。",
+          "hint": "对照 5 和 6 的乘法口诀表。",
+          "knowledge_points": ["M2U-1-07"]
+        }
+      ]
+    },
+    {
+      "id": "variant",
+      "name": "三、易错变式（变式梯度）",
+      "points": 18,
+      "instructions": "聚焦“0 和 1 的乘法”“乘加乘减运算顺序”与易错情景辨析。",
+      "items": [
+        {
+          "id": "v1",
+          "no": 7,
+          "stem": "判断正误：因为 0 乘任何数都得 0，所以 1 乘任何数也都得 1。（填 √ 或 ×）",
+          "type": "判断",
+          "points": 6,
+          "unit": 1,
+          "ability": "理解",
+          "tier": "中档",
+          "answer": "×",
+          "scoring_rules": "判断正确得 6 分。",
+          "hint": "1 乘任何数都得原数，而不是 1（如 1 × 5 = 5）。",
+          "knowledge_points": ["M2U-1-04"]
+        },
+        {
+          "id": "v2",
+          "no": 8,
+          "stem": "6 × 5 - 7 = ______",
+          "type": "口算",
+          "points": 6,
+          "unit": 1,
+          "ability": "运用",
+          "tier": "中档",
+          "answer": "23",
+          "scoring_rules": "计算正确得 6 分。",
+          "hint": "乘减算式要先算乘法 6 × 5 = 30，再算 30 - 7。",
+          "knowledge_points": ["M2U-1-08"]
+        },
+        {
+          "id": "v3",
+          "no": 9,
+          "stem": "乐乐每天读绘本 5 页，连续读了 6 天，一共读了多少页？请列式解答。",
+          "type": "解决问题",
+          "points": 6,
+          "unit": 1,
+          "ability": "运用",
+          "tier": "中档",
+          "answer": "5 × 6 = 30（页）",
+          "layout": {"kind": "workspace", "h": 24},
+          "scoring_rules": "算式 3 分，得数与单位 2 分，答句 1 分。",
+          "hint": "求 6 个 5 相加是多少，用乘法计算。",
+          "knowledge_points": ["M2U-1-09"]
+        }
+      ]
+    },
+    {
+      "id": "comprehensive",
+      "name": "四、综合应用（综合梯度）",
+      "points": 8,
+      "instructions": "综合运用乘减运算解决两步实际问题，写清思考过程。",
+      "items": [
+        {
+          "id": "c1",
+          "no": 10,
+          "stem": "面包柜台上有 4 排小面包，每排有 6 个；早上卖出 5 个后，还剩多少个小面包？先列综合算式计算，再写一句思路说明。",
+          "type": "解决问题",
+          "points": 8,
+          "unit": 1,
+          "ability": "运用",
+          "tier": "拔高",
+          "answer": "4 × 6 - 5 = 19（个）；先算一共有 24 个小面包，再减去卖出的 5 个。",
+          "layout": {"kind": "workspace", "h": 34},
+          "scoring_rules": "综合算式 4 分，正确算出结果与单位 2 分，思路说明清楚得 2 分。",
+          "hint": "两步问题可先求总数（几个几），再减去卖出部分。",
+          "knowledge_points": ["M2U-1-08", "M2U-1-09"]
+        }
+      ]
+    }
+  ]
+}

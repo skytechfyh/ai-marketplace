@@ -102,3 +102,21 @@ hr { border: 0; border-top: 0.3mm solid #000; margin: 3mm 0; }
            text-align: center; border: 0.35mm solid #000; border-radius: 1.5mm;
            font-size: 16pt; font-family: "Kaiti SC", "STKaiti", serif; }
 .txz-box.txz-answer { border-width: 0.5mm; }
+
+/* ---- 学习计划与预习导学单 ---- */
+.plan-meta-box { border: 0.35mm solid #444; background: #fafafa; border-radius: 1.5mm;
+                 padding: 2.5mm 3.5mm; margin: 2mm 0 4mm; font-size: 11.5pt; line-height: 1.65; }
+.plan-table { width: 100%; border-collapse: collapse; margin: 2mm 0 4mm; font-size: 9.5pt; }
+.plan-table th, .plan-table td { border: 0.3mm solid #000; padding: 1.3mm 1.8mm; }
+.plan-table td:nth-child(1), .plan-table td:nth-child(2), .plan-table td:nth-child(3),
+.plan-table td:nth-child(6), .plan-table td:nth-child(7), .plan-table td:nth-child(8) { white-space: nowrap; text-align: center; }
+.plan-table td:nth-child(4), .plan-table td:nth-child(5) { text-align: left; }
+.plan-day { border: 0.3mm solid #888; border-radius: 1.5mm; padding: 2.5mm 3.5mm;
+            margin: 2.5mm 0; break-inside: avoid; }
+.plan-day-head { font-weight: bold; font-size: 11.5pt; border-bottom: 0.25mm dashed #aaa;
+                 padding-bottom: 1mm; margin-bottom: 1.5mm; display: flex; justify-content: space-between; }
+.guide-card { border: 0.35mm solid #333; border-radius: 1.5mm; padding: 3mm 4mm;
+              margin: 3mm 0; break-inside: avoid; }
+.char-list { font-family: "Kaiti SC", "STKaiti", "Songti SC", serif;
+             font-size: 14pt; letter-spacing: 1.5mm; line-height: 1.9; }
+.word-grid { display: flex; flex-wrap: wrap; gap: 2mm 4mm; font-size: 11.5pt; }

@@ -2,7 +2,7 @@
 """从统编版语文电子教材 PDF 的文字层提取 识字表 / 写字表 / 词语表。
 
 用法:
-    python3 -I extract_chinese_tables.py <pdf> <out.json> [--pages literacy=118,writing=122,words=125]
+    python3 -I tools/extract_chinese_tables.py <pdf> <out.json> [--pages literacy=118,writing=122,words=125]
 
 只输出结构化字词，不含教材正文。PDF 中拼音用自定义字体编码、不可直接读取，
 因此不提取拼音（拼音由 pypinyin 生成，多音字以人工校对为准）。

@@ -2,7 +2,7 @@
 """把扫描版 PDF 的指定页渲染为图片并用 Apple Vision（ocrmac）识别，输出每页文本。
 
 用法:
-    python3 -I ocr_pdf_pages.py <pdf> <out_dir> --pages 1-8[,20-30] [--zoom 2.5]
+    python3 -I tools/ocr_pdf_pages.py <pdf> <out_dir> --pages 1-8[,20-30] [--zoom 2.5]
 
 输出 <out_dir>/p<页码>.txt（OCR 文本）和 p<页码>.png。OCR 对扫描件仍可能有错字，
 用于定位章节、提取条目后须与图片对照核对，不能当作逐字准确。仅 macOS。

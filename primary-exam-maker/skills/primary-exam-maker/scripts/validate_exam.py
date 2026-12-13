@@ -281,6 +281,15 @@ def validate_exam(data: dict) -> tuple[list[str], list[str]]:
                 if v is None or (isinstance(v, str) and not v.strip()):
                     errs.append(f"{iloc}: 缺必填字段 {req}")
 
+            if it.get("needs_completion") is True:
+                errs.append(f"{iloc}: 题目尚未由模型补全（needs_completion=true），禁止直接出卷")
+            for field in ("stem", "answer", "hint", "scoring_rules"):
+                val = str(it.get(field) or "")
+                for ph in ("待补·", "待模型补全", "待补充"):
+                    if ph in val:
+                        errs.append(f"{iloc}: {field} 含未替换占位符 {ph!r}，禁止直接出卷")
+                        break
+
             if it.get("id"):
                 if it["id"] in item_ids:
                     errs.append(f"{iloc}: 题目 id 重复：{it['id']!r}")
