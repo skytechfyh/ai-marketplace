@@ -512,12 +512,14 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
     c_prev, o_prev = run(prev_cmd, env=env)
     ok_prev = False
     prev_plan_id = None
+    prev_plan_dir = None
     if c_add2 == 0 and c_prev == 0:
         p_out = json.loads(o_prev)
         prev_plan_id = p_out["plan_id"]
+        prev_plan_dir = Path(p_out["plan_file"]).parent
         p_data = json.loads(Path(p_out["plan_file"]).read_text(encoding="utf-8"))
         guide_art = p_out["artifacts"]["guide"] or {}
-        guide_md_path = Path(p_out["plan_file"]).parent / f"{prev_plan_id}_预习导学单.md"
+        guide_md_path = prev_plan_dir / f"{prev_plan_id}_预习导学单.md"
         guide_target = guide_art.get("pdf" if with_pdf else "md")
         _, prof_out = run([sys.executable, str(SCRIPTS / "profile.py"), "get", "二上宝", "--date", "2026-11-10"], env=env)
         prof_json = json.loads(prof_out)
@@ -547,8 +549,14 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
     ]
     c_g3, o_g3 = run(g3_cmd, env=env)
     ok_g3 = False
+    g3_plan_id = None
+    g3_plan_dir = None
+    g3_plan_md_path = None
     if c_g3 == 0:
         g3_out = json.loads(o_g3)
+        g3_plan_id = g3_out["plan_id"]
+        g3_plan_dir = Path(g3_out["plan_file"]).parent
+        g3_plan_md_path = Path((g3_out.get("artifacts", {}).get("plan") or {}).get("md") or "")
         g3_data = json.loads(Path(g3_out["plan_file"]).read_text(encoding="utf-8"))
         has_g3_cn = any(
             t.get("detail", {}).get("writing") and t.get("detail", {}).get("literacy")
@@ -633,7 +641,7 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         )
     rep.add("假期双轨模式与导学单预习过滤", PASS if ok_7g else FAIL, o_hol.strip().splitlines()[-1] if o_hol.strip() else "")
 
-    # 7h) 计划材料批量物化（materialize --md-only）
+    # 7h) 计划材料批量物化（materialize --md-only：复习日正常物化 + 预习日拦截非口算与空白听写，不跨单元混入）
     ok_7h = False
     if hol_plan_id and hol_plan_file:
         c_mat, o_mat = run([
@@ -645,14 +653,27 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
             hol_after_mat = json.loads(hol_plan_file.read_text(encoding="utf-8"))
             d1_mats = hol_after_mat["days"][0].get("materials") or []
             d4_mats = hol_after_mat["days"][3].get("materials") or []
+            d4_manual_subjs = {
+                mt.get("subject")
+                for mt in mat_out.get("manual_tasks", [])
+                if mt.get("day_no") == 4
+            }
+            d4_mats_valid = all(
+                m.get("subject") == "math" and m.get("kind") == "oral" and m.get("unit") == 3
+                for m in d4_mats
+            )
             ok_7h = (
                 mat_out.get("generated_count", 0) >= 2
-                and bool(d1_mats) and bool(d4_mats)
+                and bool(d1_mats)
+                and d4_mats_valid
+                and not any(m.get("subject") == "chinese" for m in d4_mats)
+                and not any(m.get("subject") == "math" and m.get("unit") in (1, 2) for m in d4_mats)
+                and {"math", "chinese"}.issubset(d4_manual_subjs)
                 and "materials_summary" in hol_after_mat
                 and isinstance(hol_after_mat.get("manual_tasks"), list)
                 and Path(d1_mats[0]["student_md"]).exists()
             )
-    rep.add("学习计划材料批量物化(materialize)", PASS if ok_7h else FAIL)
+    rep.add("学习计划材料批量物化(materialize与预习边界)", PASS if ok_7h else FAIL)
 
     # 7i) 双向联动：study_plan checkin -> practice_log & practice_log record -> study_plan
     ok_7i = False
@@ -682,6 +703,433 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
             )
             ok_7i = ("PLAN:" in o_rec_s) and has_log_link and has_plan_d1 and has_plan_d4
     rep.add("学习计划与练习记录双向联动", PASS if ok_7i else FAIL)
+
+    # 7j) 复习计划：page_span、跨科均衡、去 CLI 泄漏与复习导学卡（含《考前急救锦囊》）
+    ok_7j = False
+    rev_plan_id = ""
+    rev_plan_dir = None
+    c_m4, _ = run([
+        sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+        "--child", "二上宝", "--subject", "math", "--unit", "4",
+        "--stem", "用 3、0、5 这三张数字卡片组成最大的三位数和最小的三位数，它们的差是多少？",
+        "--wrong-answer", "350", "--correct-answer", "248",
+        "--error-type", "数位概念理解偏差",
+    ], env=env)
+    c_rev, o_rev = run([
+        sys.executable, str(SCRIPTS / "study_plan.py"), "create",
+        "--child", "二上宝", "--mode", "review", "--subjects", "math,chinese",
+        "--units", "1-4", "--days", "10", "--with-guide", "--md-only", "--keep-md", "--json",
+    ], env=env)
+    if c_m4 == 0 and c_rev == 0:
+        rev_out = json.loads(o_rev)
+        rev_plan_id = rev_out["plan_id"]
+        rev_plan_file = Path(rev_out["plan_file"])
+        rev_plan_dir = rev_plan_file.parent
+        rev_data = json.loads(rev_plan_file.read_text(encoding="utf-8"))
+        plan_md_path = Path(rev_out["artifacts"]["plan"]["md"])
+        guide_md_path = Path(rev_out["artifacts"]["guide"]["md"])
+        plan_md_txt = plan_md_path.read_text(encoding="utf-8") if plan_md_path.exists() else ""
+        guide_md_txt = guide_md_path.read_text(encoding="utf-8") if guide_md_path.exists() else ""
+        rev_unit_tasks = [t for d in rev_data["days"] for t in d.get("tasks", []) if t.get("kind") == "review_unit"]
+        mock_tasks = [t for d in rev_data["days"] for t in d.get("tasks", []) if t.get("kind") == "mock_exam"]
+        ok_7j = (
+            bool(rev_data.get("unit_summaries"))
+            and bool(rev_unit_tasks)
+            and all(bool(t.get("page_span")) for t in rev_unit_tasks)
+            and any(t.get("recommended_minutes", 0) >= 45 for t in mock_tasks)
+            and "plan_kp_drill.py" not in plan_md_txt
+            and "mistake_bank.py review" not in plan_md_txt
+            and "practice_log.py record" not in plan_md_txt
+            and "《考前急救锦囊》" in guide_md_txt
+            and "3、0、5" in guide_md_txt
+        )
+    rep.add("复习计划页码/去CLI/导学卡与急救锦囊", PASS if ok_7j else FAIL, o_rev.strip().splitlines()[-1] if o_rev.strip() else "")
+
+    # 7k) export-specs：数学应用题、语文看拼音写词语+微阅读、非口算 U4 护栏与清错完整规格
+    ok_7k = False
+    u4_math_day = None
+    if rev_plan_id and rev_plan_dir:
+        c_exp, o_exp = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "export-specs",
+            "--child", "二上宝", "--plan", rev_plan_id,
+        ], env=env)
+        specs_idx_path = rev_plan_dir / "materials" / "specs_index.json"
+        if c_exp == 0 and specs_idx_path.exists():
+            specs_idx = json.loads(specs_idx_path.read_text(encoding="utf-8"))
+            all_ws = []
+            for d_entry in specs_idx.get("days", []):
+                d_spec = json.loads(Path(d_entry["spec_file"]).read_text(encoding="utf-8"))
+                for ws in d_spec.get("worksheets", []):
+                    all_ws.append((d_spec["day_no"], ws))
+            math_u4_ws = [(dn, w) for dn, w in all_ws if w["subject"] == "math" and w.get("unit") == 4]
+            chi_ws = [w for _, w in all_ws if w["subject"] == "chinese" and w["task_kind"] == "review_unit"]
+            mist_ws = [w for _, w in all_ws if w["task_kind"] == "mistake_clear"]
+            if math_u4_ws:
+                u4_math_day = math_u4_ws[0][0]
+            ok_7k = (
+                bool(math_u4_ws)
+                and math_u4_ws[0][1].get("has_oral_topic") is False
+                and any("解决问题" in bp.get("section_name", "") for bp in math_u4_ws[0][1].get("section_blueprint", []))
+                and any("非口算" in bp.get("notes", "") for bp in math_u4_ws[0][1].get("section_blueprint", []))
+                and bool(chi_ws)
+                and any(bp.get("section_name") == "看拼音写词语" for bp in chi_ws[0].get("section_blueprint", []))
+                and any(bp.get("section_name") == "微阅读" for bp in chi_ws[0].get("section_blueprint", []))
+                and bool(chi_ws[0].get("vocab_scope", {}).get("writing"))
+                and bool(mist_ws)
+                and any("3、0、5" in m.get("stem", "") for m in mist_ws[0].get("target_mistakes", []))
+            )
+    rep.add("复习规格导出(export-specs)含应用题/微阅读/非口算约束", PASS if ok_7k else FAIL)
+
+    # 7l) --strict-unit 拒绝非口算 U4 静默回退，materialize 转入 manual_tasks
+    ok_7l = False
+    strict_tmp = reg_home / "strict_u4.json"
+    c_str, _ = run([
+        sys.executable, str(SCRIPTS / "generate_daily_practice.py"),
+        "--subject", "math", "--grade", "2", "--term", "up",
+        "--current-unit", "4", "--strict-unit", "-o", str(strict_tmp),
+    ], env=env)
+    if c_str != 0 and not strict_tmp.exists() and rev_plan_id and u4_math_day is not None:
+        c_m4, o_m4 = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "materialize",
+            "--child", "二上宝", "--plan", rev_plan_id, "--days", str(u4_math_day), "--md-only", "--json",
+        ], env=env)
+        if c_m4 == 0:
+            m4_out = json.loads(o_m4)
+            u4_manual = [
+                mt for mt in m4_out.get("manual_tasks", [])
+                if mt.get("subject") == "math" and mt.get("unit") == 4
+            ]
+            u4_oral_files = list((rev_plan_dir / "materials" / f"day_{u4_math_day:02d}").glob("day*_math_u4_oral.json"))
+            ok_7l = bool(u4_manual) and not u4_oral_files
+    rep.add("严格单元隔离(--strict-unit)防非口算单元错位回退", PASS if ok_7l else FAIL)
+
+    # 7m) bundle 严格分册（孩子版不含答案、家长版用紧凑答案、非法 JSON 拦截）
+    ok_7m = False
+    if rev_plan_id and rev_plan_dir:
+        d1_dir = rev_plan_dir / "materials" / "day_01"
+        d1_dir.mkdir(parents=True, exist_ok=True)
+        # 清理先前物化的文件，写入可控的两份高质量 review_sheet 样例
+        for old_f in d1_dir.glob("*.json"):
+            if old_f.name not in ("spec.json", "specs_index.json"):
+                old_f.unlink()
+        math_sheet = {
+            "schema": 1,
+            "exam_id": "test_rev_math_d1",
+            "subject": "math",
+            "kind": "review_sheet",
+            "title": "二年级上册数学 · 第1天复习单",
+            "scope": {"grade": 2, "term": "up", "units": [1]},
+            "suggested_minutes": 15,
+            "sections": [
+                {
+                    "id": "s1",
+                    "name": "基础计算",
+                    "items": [{
+                        "id": "q1", "no": 1, "unit": 1, "stem": "3 × 4 = ______",
+                        "type": "口算", "ability": "掌握", "tier": "基础",
+                        "knowledge_points": ["M2U-1-01"],
+                        "answer": "12", "scoring_rules": "结果正确即可", "hint": "想口诀三四十二",
+                    }],
+                },
+                {
+                    "id": "s2",
+                    "name": "解决问题",
+                    "items": [{
+                        "id": "q2", "no": 2, "unit": 1,
+                        "stem": "每盒彩笔有 6 支，买了 4 盒，一共有多少支彩笔？{{workspace h=24}}",
+                        "type": "解决问题", "ability": "运用", "tier": "中档",
+                        "knowledge_points": ["M2U-1-01"],
+                        "answer": "6 × 4 = 24（支）", "scoring_rules": "算式、得数、单位各占要点", "hint": "求 4 个 6 是多少用乘法",
+                    }],
+                },
+            ],
+        }
+        chi_sheet = {
+            "schema": 1,
+            "exam_id": "test_rev_chi_d1",
+            "subject": "chinese",
+            "kind": "review_sheet",
+            "title": "二年级上册语文 · 第1天复习单",
+            "scope": {"grade": 2, "term": "up", "units": [1]},
+            "suggested_minutes": 15,
+            "sections": [
+                {
+                    "id": "s1",
+                    "name": "看拼音写词语",
+                    "items": [{
+                        "id": "c1", "no": 1, "unit": 1,
+                        "stem": "读拼音，写词语：\n\n{{pinyin_tianzige py=\"nǎ lǐ\"}}",
+                        "type": "看拼音写词语", "ability": "掌握", "tier": "基础",
+                        "knowledge_points": ["C2U-1-01"],
+                        "answer": "哪里", "scoring_rules": "两字全对过关", "hint": "注意「哪」是左右结构",
+                    }],
+                },
+                {
+                    "id": "s2",
+                    "name": "微阅读",
+                    "passage": "春天来了，小水池边真热闹！小蝌蚪游来游去，快活地寻找着妈妈。池塘边的小草绿油油的，柳枝轻轻地摆动，好像在给小蝌蚪加油呢。",
+                    "items": [{
+                        "id": "c2", "no": 2, "unit": 1,
+                        "stem": "短文写了池塘边的哪几种景物或小动物？请写出两种：____________、____________",
+                        "type": "阅读理解", "ability": "理解", "tier": "基础",
+                        "knowledge_points": ["C2U-1-01"],
+                        "answer": "小蝌蚪、小草（或柳枝）", "scoring_rules": "写出任意两种即可", "hint": "回原文第二、三句圈画名词",
+                    }],
+                },
+            ],
+        }
+        (d1_dir / "day01_math_u1_review.json").write_text(json.dumps(math_sheet, ensure_ascii=False, indent=2), encoding="utf-8")
+        (d1_dir / "day01_chinese_u1_review.json").write_text(json.dumps(chi_sheet, ensure_ascii=False, indent=2), encoding="utf-8")
+        bad_file = d1_dir / "bad_sheet.json"
+        bad_file.write_text(json.dumps({"schema": 1, "exam_id": "bad", "subject": "math", "kind": "review_sheet", "title": "bad", "scope": {"grade": 2, "term": "up", "units": [1]}, "sections": []}, ensure_ascii=False), encoding="utf-8")
+        c_bad, _ = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "bundle",
+            "--child", "二上宝", "--plan", rev_plan_id, "--days", "1", "--md-only",
+        ], env=env)
+        bad_file.unlink()
+        c_bun, o_bun = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "bundle",
+            "--child", "二上宝", "--plan", rev_plan_id, "--days", "1", "--md-only",
+        ], env=env)
+        if c_bad != 0 and c_bun == 0:
+            bun_out = json.loads(o_bun)
+            s_md_p = Path(bun_out["student_booklet"]["md"])
+            p_md_p = Path(bun_out["parent_booklet"]["md"])
+            s_txt = s_md_p.read_text(encoding="utf-8") if s_md_p.exists() else ""
+            p_txt = p_md_p.read_text(encoding="utf-8") if p_md_p.exists() else ""
+            ok_7m = (
+                bun_out.get("worksheets_count") == 2
+                and "plan-day-banner" in s_txt
+                and "微阅读" in s_txt
+                and "彩笔" in s_txt
+                and "参考答案" not in s_txt
+                and "评分细则" not in s_txt
+                and "家长阅卷表" not in s_txt
+                and "plan_kp_drill.py" not in s_txt
+                and "ans-compact" in p_txt
+                and "bundle-summary-table" in p_txt
+                and "| 题号 | 满分 | 实得 | 判定 |" not in p_txt
+                and ("6 × 4 = 24" in p_txt or "哪里" in p_txt)
+            )
+    rep.add("合订本分册(bundle)零泄漏与校验拦截", PASS if ok_7m else FAIL)
+
+    # 7n) 预习规格导出(export-specs)：preview_sheet、单课/单块粒度、同日防重名与去 CLI 泄漏
+    ok_7n = False
+    prev_sample_day = None
+    prev_math_spec = None
+    prev_chi_spec = None
+    if prev_plan_id and prev_plan_dir and g3_plan_id and g3_plan_dir:
+        g3_md_ok = bool(
+            g3_plan_md_path and g3_plan_md_path.exists()
+            and "generate_dictation.py --audio" not in g3_plan_md_path.read_text(encoding="utf-8")
+        )
+        c_exp_p, _ = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "export-specs",
+            "--child", "二上宝", "--plan", prev_plan_id,
+        ], env=env)
+        c_exp_g3, _ = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "export-specs",
+            "--child", "二上宝", "--plan", g3_plan_id,
+        ], env=env)
+        p_idx_file = prev_plan_dir / "materials" / "specs_index.json"
+        g3_idx_file = g3_plan_dir / "materials" / "specs_index.json"
+        if c_exp_p == 0 and c_exp_g3 == 0 and p_idx_file.exists() and g3_idx_file.exists():
+            p_idx = json.loads(p_idx_file.read_text(encoding="utf-8"))
+            g3_idx = json.loads(g3_idx_file.read_text(encoding="utf-8"))
+            unique_paths_ok = True
+            all_prev_ws = []
+            for d_entry in p_idx.get("days", []):
+                d_spec = json.loads(Path(d_entry["spec_file"]).read_text(encoding="utf-8"))
+                ws_list = d_spec.get("worksheets", [])
+                paths = [w["suggested_json_path"] for w in ws_list]
+                if len(paths) != len(set(paths)):
+                    unique_paths_ok = False
+                m_ws = next((w for w in ws_list if w["subject"] == "math" and w["task_kind"] == "preview_item"), None)
+                c_ws = next((w for w in ws_list if w["subject"] == "chinese" and w["task_kind"] == "preview_item"), None)
+                if prev_sample_day is None and m_ws and c_ws:
+                    prev_sample_day = int(d_spec["day_no"])
+                    prev_math_spec = m_ws
+                    prev_chi_spec = c_ws
+                all_prev_ws.extend(ws_list)
+
+            g3_en_ws = []
+            for d_entry in g3_idx.get("days", []):
+                d_spec = json.loads(Path(d_entry["spec_file"]).read_text(encoding="utf-8"))
+                for w in d_spec.get("worksheets", []):
+                    if w["subject"] == "english" and w["task_kind"] == "preview_item":
+                        g3_en_ws.append(w)
+
+            math_prev_ws = [w for w in all_prev_ws if w["subject"] == "math" and w["task_kind"] == "preview_item"]
+            chi_prev_ws = [w for w in all_prev_ws if w["subject"] == "chinese" and w["task_kind"] == "preview_item"]
+            ok_7n = (
+                g3_md_ok
+                and unique_paths_ok
+                and bool(all_prev_ws)
+                and all(w.get("recommended_kind") == "preview_sheet" for w in all_prev_ws)
+                and all(w.get("target_mistakes") == [] for w in all_prev_ws)
+                and bool(math_prev_ws)
+                and any("prereqs" in w for w in math_prev_ws)
+                and any(bp.get("section_name") == "旧知唤醒热身" for bp in math_prev_ws[0].get("section_blueprint", []))
+                and any(bp.get("section_name") == "看书例题仿练（试一试）" for bp in math_prev_ws[0].get("section_blueprint", []))
+                and bool(chi_prev_ws)
+                and any(w.get("vocab_scope", {}).get("scope_level") == "lesson" for w in chi_prev_ws)
+                and any(bp.get("section_name") == "生字注音与多音字初认" for bp in chi_prev_ws[0].get("section_blueprint", []))
+                and any("严禁直接出空白默写" in bp.get("notes", "") for bp in chi_prev_ws[0].get("section_blueprint", []))
+                and bool(g3_en_ws)
+                and g3_en_ws[0].get("vocab_scope", {}).get("scope_level") == "lesson_chunk"
+                and any(bp.get("section_name") == "字母/语音与核心词初认" for bp in g3_en_ws[0].get("section_blueprint", []))
+            )
+    rep.add("预习规格导出(export-specs)单课粒度与防重名", PASS if ok_7n else FAIL)
+
+    # 7o) preview 与 holiday 模式分册打包(bundle)端到端验证
+    ok_7o = False
+    if prev_plan_id and prev_plan_dir and prev_sample_day and prev_math_spec and prev_chi_spec and hol_plan_id and hol_plan_file:
+        p_day_dir = prev_plan_dir / "materials" / f"day_{prev_sample_day:02d}"
+        for old_f in p_day_dir.glob("*.json"):
+            if old_f.name not in ("spec.json", "specs_index.json"):
+                old_f.unlink()
+        m_unit = int(prev_math_spec["unit"] or 1)
+        m_kp = (prev_math_spec.get("knowledge_points") or [{}])[0].get("id") or f"M2D-{m_unit}-01"
+        c_unit = int(prev_chi_spec["unit"] or 1)
+        c_kp = (prev_chi_spec.get("knowledge_points") or [{}])[0].get("id") or f"C2D-{c_unit}-01"
+        c_word = ((prev_chi_spec.get("vocab_scope") or {}).get("words") or ["春天"])[0]
+
+        prev_math_sheet = {
+            "schema": 1,
+            "exam_id": "test_prev_math",
+            "subject": "math",
+            "kind": "preview_sheet",
+            "title": "二年级下册数学 · 预习轻热身",
+            "scope": {"grade": 2, "term": "down", "units": [m_unit]},
+            "suggested_minutes": 10,
+            "sections": [
+                {
+                    "id": "s1", "name": "旧知唤醒热身",
+                    "items": [{
+                        "id": "pm1", "no": 1, "unit": m_unit, "stem": "3 个十和 5 个一合起来是多少？",
+                        "type": "填空", "ability": "理解", "tier": "基础",
+                        "knowledge_points": [m_kp],
+                        "answer": "35", "scoring_rules": "答对即可", "hint": "先回顾 100 以内数的组成",
+                    }],
+                },
+                {
+                    "id": "s2", "name": "生活入门小问",
+                    "items": [{
+                        "id": "pm2", "no": 2, "unit": m_unit, "stem": "看书例题后试一试：10 个十合起来是多少？{{workspace h=20}}",
+                        "type": "填空", "ability": "了解", "tier": "基础",
+                        "knowledge_points": [m_kp],
+                        "answer": "100", "scoring_rules": "答出 100 即可", "hint": "对照教材例题十个十个地数",
+                    }],
+                },
+            ],
+        }
+        prev_chi_sheet = {
+            "schema": 1,
+            "exam_id": "test_prev_chi",
+            "subject": "chinese",
+            "kind": "preview_sheet",
+            "title": "二年级下册语文 · 课文预习热身",
+            "scope": {"grade": 2, "term": "down", "units": [c_unit]},
+            "suggested_minutes": 10,
+            "sections": [
+                {
+                    "id": "s1", "name": "新词理解与初读小问答",
+                    "items": [{
+                        "id": "pc1", "no": 1, "unit": c_unit,
+                        "stem": f"在课文中圈出词语「{c_word}」，再用它口头或书面写一句话：____________",
+                        "type": "造句", "ability": "理解", "tier": "基础",
+                        "knowledge_points": [c_kp],
+                        "answer": f"示例：我喜欢「{c_word}」的画面。", "scoring_rules": "语句通顺即可", "hint": "先读课文再说句子",
+                    }],
+                }
+            ],
+        }
+        Path(prev_math_spec["suggested_json_path"]).write_text(json.dumps(prev_math_sheet, ensure_ascii=False, indent=2), encoding="utf-8")
+        Path(prev_chi_spec["suggested_json_path"]).write_text(json.dumps(prev_chi_sheet, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        c_pb, o_pb = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "bundle",
+            "--child", "二上宝", "--plan", prev_plan_id, "--days", str(prev_sample_day), "--md-only",
+        ], env=env)
+
+        # 同时准备 holiday 计划 Day 1 (review_sheet) 与 Day 4 (preview_sheet)
+        hol_dir = hol_plan_file.parent
+        hol_d1 = hol_dir / "materials" / "day_01"
+        hol_d4 = hol_dir / "materials" / "day_04"
+        hol_d1.mkdir(parents=True, exist_ok=True)
+        hol_d4.mkdir(parents=True, exist_ok=True)
+        for d_clr in (hol_d1, hol_d4):
+            for old_f in d_clr.glob("*.json"):
+                if old_f.name not in ("spec.json", "specs_index.json"):
+                    old_f.unlink()
+        hol_rev_sheet = {
+            "schema": 1, "exam_id": "test_hol_d1", "subject": "math", "kind": "review_sheet",
+            "title": "二上数学第1天巩固复习", "scope": {"grade": 2, "term": "up", "units": [1]}, "suggested_minutes": 15,
+            "sections": [{
+                "id": "s1", "name": "解决问题",
+                "items": [{
+                    "id": "hr1", "no": 1, "unit": 1, "stem": "每盘有 5 个苹果，3 盘一共有多少个苹果？{{workspace h=20}}",
+                    "type": "解决问题", "ability": "运用", "tier": "基础", "knowledge_points": ["M2U-1-01"],
+                    "answer": "5 × 3 = 15（个）", "scoring_rules": "列式与单位正确", "hint": "求 3 个 5 是多少",
+                }],
+            }],
+        }
+        hol_pre_sheet = {
+            "schema": 1, "exam_id": "test_hol_d4", "subject": "math", "kind": "preview_sheet",
+            "title": "二下数学第4天预习热身", "scope": {"grade": 2, "term": "down", "units": [1]}, "suggested_minutes": 10,
+            "sections": [{
+                "id": "s1", "name": "旧知唤醒热身",
+                "items": [{
+                    "id": "hp1", "no": 1, "unit": 1, "stem": "回顾一下，10 个一是（    ）。",
+                    "type": "填空", "ability": "了解", "tier": "基础", "knowledge_points": [m_kp],
+                    "answer": "10", "scoring_rules": "填 10 即可", "hint": "数一数小棒",
+                }],
+            }],
+        }
+        (hol_d1 / "day01_math_u1_review.json").write_text(json.dumps(hol_rev_sheet, ensure_ascii=False, indent=2), encoding="utf-8")
+        (hol_d4 / "day04_math_u1_preview.json").write_text(json.dumps(hol_pre_sheet, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        c_hb, o_hb = run([
+            sys.executable, str(SCRIPTS / "study_plan.py"), "bundle",
+            "--child", "二上宝", "--plan", hol_plan_id, "--days", "1,4", "--md-only",
+        ], env=env)
+
+        if c_pb == 0 and c_hb == 0:
+            pb_out = json.loads(o_pb)
+            ps_p = Path(pb_out["student_booklet"]["md"])
+            pp_p = Path(pb_out["parent_booklet"]["md"])
+            ps_txt = ps_p.read_text(encoding="utf-8") if ps_p.exists() else ""
+            pp_txt = pp_p.read_text(encoding="utf-8") if pp_p.exists() else ""
+
+            hb_out = json.loads(o_hb)
+            hs_p = Path(hb_out["student_booklet"]["md"])
+            hp_p = Path(hb_out["parent_booklet"]["md"])
+            hs_txt = hs_p.read_text(encoding="utf-8") if hs_p.exists() else ""
+            hp_txt = hp_p.read_text(encoding="utf-8") if hp_p.exists() else ""
+
+            ok_7o = (
+                ps_p.name.endswith("预习导学与热身册（孩子版）.md")
+                and pp_p.name.endswith("预习指导与参考答案（家长版）.md")
+                and "guide-card" in ps_txt
+                and "识字表认读" in ps_txt
+                and "参考答案" not in ps_txt
+                and "评分细则" not in ps_txt
+                and "家长阅卷表" not in ps_txt
+                and "## 一、预习定位与单元页码总览" in pp_txt
+                and "学情诊断" not in pp_txt
+                and "ans-compact" in pp_txt
+                and "| 题号 | 满分 | 实得 | 判定 |" not in pp_txt
+                and hs_p.name.endswith("假期双轨学习册（孩子版）.md")
+                and hp_p.name.endswith("假期双轨指导与答案册（家长版）.md")
+                and "[巩固复习]" in hs_txt and "[新知预习]" in hs_txt
+                and "review-guide-card" in hs_txt and "本课新知看书重点" in hs_txt
+                and "参考答案" not in hs_txt
+                and "## 一、假期双轨诊断与单元页码总览" in hp_txt
+                and "[巩固复习]" in hp_txt and "[新知预习]" in hp_txt
+                and "ans-compact" in hp_txt
+                and "| 题号 | 满分 | 实得 | 判定 |" not in hp_txt
+            )
+    rep.add("预习与假期双轨分册打包(bundle)双段导学与零泄漏", PASS if ok_7o else FAIL)
 
 
 def main() -> int:

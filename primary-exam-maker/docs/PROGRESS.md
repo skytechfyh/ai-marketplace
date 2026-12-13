@@ -1,7 +1,7 @@
 # primary-exam-maker 开发进度
 
 > 最后更新：2026-12-13。需求见 `REQUIREMENTS.md`；本文记录做到哪、下次从哪继续。
-> **状态：数据底座 100% 完成（10 册知识点目录 463 个）；P0 骨架 + P1/P2/P3 核心能力全部落地（含假期双轨学习计划、每日练习物化、`practice_log` 双向联动、7 份黄金样例与回归 `7a–7i`）；3 个离线构建工具已迁至 `tools/` 控制技能文件配额；版本 0.5.1。**
+> **状态：数据底座 100% 完成（10 册知识点目录 463 个）；P0 骨架 + P1/P2/P3 核心能力与高质量复习/预习/假期双轨学习计划闭环（`review_sheet`、`preview_sheet`、单课粒度 `export-specs`、`bundle` 三模式孩子/家长分册、`--strict-unit` 含预习边界、`--compact`、复习导学卡与《考前急救锦囊》、预习导学单分日嵌入）全部落地；7 份黄金样例与回归 `7a–7o` 全通；版本 0.6.0。**
 
 ## 一、已完成
 
@@ -12,7 +12,7 @@
 ### P0 骨架与技能入口
 - `skills/primary-exam-maker/SKILL.md`：**双端化**——Perch 用 kebab-case `metadata`（`surface-gui` / `surface-cli` / `trigger-hints` / `preferred-tools`），Claude Code 用标准 `name` + `description`；路径改为运行时解析 `$SKILL_DIR`，不再有自造占位符
 - `REFERENCE.md`：档案、JSON schema、指令、渲染与核验规范（全部命令改为 `"$SKILL_DIR/scripts/..."` 绝对路径写法）
-- `.claude-plugin/plugin.json`（0.5.1，含 `$schema` + `license`），已同步注册到 `.claude-plugin/marketplace.json` 及根目录 `AGENTS.md`/`package.json`
+- `.claude-plugin/plugin.json`（0.6.0，含 `$schema` + `license`），已同步注册到 `.claude-plugin/marketplace.json` 及根目录 `AGENTS.md`/`package.json`
 - `scripts/profile.py`：孩子档案管理（`~/.primary-exam/`，入学年份+学期起止推算年级/册次，教材 `verified_on` 180 天时效检查）
 - `scripts/validate_exam.py`：试卷中间格式 JSON 校验（总分 100、分值一致、基础卷禁拔高、缺图拒绝、超纲单元/知识点检查、题干去重、指令参数干跑）
 - `scripts/render_exam.py`：JSON → 分离的 `<stem>_试卷.md` 与 `<stem>_答案与评分.md`（含分值/能力分布、错题对照表、讲评提示、按学科定制错因勾选的家长阅卷表），支持 `--pdf` 一键出 PDF
@@ -42,8 +42,8 @@
 - `verify_exam.py`（P1）：学科内容核验——数学纯算式复算、英语选项/词表、语文词语表/字表范围；已做错误注入测试
 - `plan_exam.py`（P1/F3–F5）：组卷规划，输出模板大题结构、分值、范围知识点、字词范围与组卷提醒
 - `plan_kp_drill.py`（P1/F8）：知识点专项梯度规划（理解 15% / 基础练 40% / 变式 30% / 综合 15%）
-- `run_golden.py`：黄金样例与回归测试（`check_data_layer`、`check_planners`、7 份黄金样例全链路、生成器冒烟含 `zhaopengyou`、以及 `7a–7i` 学情/错题/计划/物化/双向联动/趣味汉字骨架拦截回归）
-- `study_plan.py` + `study_plan_render.py`（新增模块化拆分）：支持 `review`/`preview`/`holiday` 三模式（`--mode holiday` 生成 `stages`、预习导学单只含 `preview` 日）、`materialize` 批量物化每日口算/听写/练习与 PDF、以及与 `practice_log.py`（懒导入防环）的双向记分打卡同步
+- `run_golden.py`：黄金样例与回归测试（`check_data_layer`、`check_planners`、7 份黄金样例全链路、生成器冒烟含 `zhaopengyou`、以及 `7a–7o` 学情/错题/计划/物化与预习隔离/双向联动/复习与预习规格导出/三模式严格分册打包回归）
+- `study_plan.py` + `study_plan_render.py`（新增模块化拆分）：支持 `review`/`preview`/`holiday` 三模式（`--mode holiday` 生成 `stages`、支持单课粒度 `export-specs` 生成 `review_sheet`/`preview_sheet`、`bundle` 三模式孩子/家长严格分册并自适应嵌入《复习导学卡》/《预习导学单》）、`materialize` 安全隔离物化、以及与 `practice_log.py`（懒导入防环）的双向记分打卡同步
 - `validate_exam.py`：新增 `needs_completion is True` 与 `待补·`/`待模型补全`/`待补充` 占位符硬拦截
 - `check_portability.py`：双端加载校验（plugin.json `$schema`/字段、SKILL.md frontmatter 与 metadata 键名、Perch 资源配额、路径可移植性）
 

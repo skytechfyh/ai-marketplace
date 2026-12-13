@@ -84,6 +84,10 @@ def build_math_items(args, r):
         raise ValueError(f"第 {cu} 单元没有可出口算练习的主题；本册可用：{sorted(catalog)}")
 
     if not current_topics:
+        if getattr(args, "strict_unit", False):
+            raise ValueError(
+                f"第 {cu} 单元属于概念/几何等非口算单元，请改用 study_plan.py export-specs 生成含应用题的复习练习单"
+            )
         # 没有新学主题时全部做复习
         current_topics, review_topics = review_topics, {}
 
@@ -305,6 +309,11 @@ def main() -> int:
     ap.add_argument("--columns", type=int, default=3, choices=[2, 3], help="数学分栏数（默认 3）")
     ap.add_argument("--mode", choices=["words", "writing", "literacy", "mixed"], default="words", help="语文选词范围（默认词语表）")
     ap.add_argument("--seed", type=int, help="随机种子；相同种子生成相同题目")
+    ap.add_argument(
+        "--strict-unit",
+        action="store_true",
+        help="严格匹配当前单元口算主题；若当前单元无可出口算题（如几何/概念单元）则报错而非静默回退到旧单元",
+    )
     ap.add_argument("--title")
     ap.add_argument("--exam-id")
     ap.add_argument("--child-id")

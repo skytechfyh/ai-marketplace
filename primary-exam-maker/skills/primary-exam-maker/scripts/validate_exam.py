@@ -19,7 +19,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 TEMPLATES_PATH = DATA_DIR / "templates" / "exam_templates.json"
 
 SUBJECTS = {"math", "chinese", "english"}
-KINDS = {"unit", "midterm", "final", "oral_math", "dictation", "topic", "type", "mistake", "diagnostic", "daily_practice"}
+KINDS = {"unit", "midterm", "final", "oral_math", "dictation", "topic", "type", "mistake", "diagnostic", "daily_practice", "review_sheet", "preview_sheet"}
 SCORED_100_KINDS = {"unit", "midterm", "final"}
 DIFFICULTIES = {"basic", "standard", "advanced"}
 TIERS = {"基础", "中档", "拔高"}

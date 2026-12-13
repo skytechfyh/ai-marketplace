@@ -41,7 +41,7 @@
   "created_at": "2026-11-08",
   "child": {"id": "child2", "nickname": "老二", "grade": 2, "term": "上"},
   "subject": "math | chinese | english",
-  "kind": "unit | midterm | final | oral_math | dictation | daily_practice | topic | type | mistake | diagnostic",
+  "kind": "unit | midterm | final | oral_math | dictation | daily_practice | review_sheet | preview_sheet | topic | type | mistake | diagnostic",
   "title": "二年级数学上册 · 第 1 单元测试卷",
   "scope": {"grade": 2, "term": "up", "units": [1], "textbook_edition": "苏教版"},
   "difficulty_level": "basic | standard | advanced",

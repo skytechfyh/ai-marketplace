@@ -120,3 +120,16 @@ hr { border: 0; border-top: 0.3mm solid #000; margin: 3mm 0; }
 .char-list { font-family: "Kaiti SC", "STKaiti", "Songti SC", serif;
              font-size: 14pt; letter-spacing: 1.5mm; line-height: 1.9; }
 .word-grid { display: flex; flex-wrap: wrap; gap: 2mm 4mm; font-size: 11.5pt; }
+.plan-day-banner { border: 0.3mm solid #444; background: #f7f7f7; border-radius: 1.5mm;
+                   padding: 2mm 3mm; margin: 2mm 0 3mm 0; font-size: 10pt;
+                   display: flex; justify-content: space-between; align-items: center; }
+.ans-compact { font-size: 9.8pt; line-height: 1.45; margin: 1.5mm 0 2.5mm 0; }
+.ans-compact-item { padding: 1mm 0; border-bottom: 0.2mm dashed #ccc; break-inside: avoid; }
+.compact-grading { border: 0.3mm solid #888; background: #fafafa; padding: 1.8mm 2.8mm;
+                   margin-top: 2mm; font-size: 9.5pt; border-radius: 1mm; break-inside: avoid; }
+.review-guide-card { border: 0.35mm solid #333; border-radius: 1.5mm; padding: 3mm 4mm;
+                     margin: 3mm 0; break-inside: avoid; }
+.mistake-alert { border-left: 1mm solid #666; background: #f6f6f6; padding: 1.5mm 3mm;
+                 margin: 1.5mm 0; font-size: 10pt; break-inside: avoid; }
+.bundle-summary-table { width: 100%; border-collapse: collapse; font-size: 9.8pt; margin: 2mm 0 4mm 0; }
+.bundle-summary-table th, .bundle-summary-table td { border: 0.25mm solid #888; padding: 1.4mm 2mm; text-align: left; }

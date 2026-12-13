@@ -33,11 +33,16 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 from mistake_bank import clean_num, load_bank  # noqa: E402
 from practice_log import append_simple_record, load_log  # noqa: E402
 from profile import enrich_child, exam_home, find_child, load_store  # noqa: E402
+import generate_oral_math  # noqa: E402
+import validate_exam  # noqa: E402
+import verify_exam  # noqa: E402
 from study_plan_render import (  # noqa: E402
     _chunk_chars,
     _sanitize_attr,
+    render_bundle_markdowns,
     render_plan_markdown,
     render_preview_guide_markdown,
+    render_review_guide_markdown,
     write_rendered_output,
 )
 
@@ -573,6 +578,61 @@ def build_preview_items(
     return items, unit_summaries
 
 
+def _dedup_preserve(seq: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for x in seq:
+        if x and x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
+def _collect_chinese_unit_vocab(lesson_tables: dict, garden_tables: dict, unit_no: int) -> dict:
+    lit: list[str] = []
+    poly: list[str] = []
+    wrt: list[str] = []
+    wds: list[str] = []
+    for (u_no, _l_no), tbl in sorted(lesson_tables.items()):
+        if u_no != unit_no:
+            continue
+        lit.extend(tbl.get("literacy") or [])
+        poly.extend(tbl.get("polyphones") or [])
+        wrt.extend(tbl.get("writing") or [])
+        wds.extend(tbl.get("words") or [])
+    g_tbl = garden_tables.get(unit_no) or {}
+    lit.extend(g_tbl.get("literacy") or [])
+    poly.extend(g_tbl.get("polyphones") or [])
+    wrt.extend(g_tbl.get("writing") or [])
+    wds.extend(g_tbl.get("words") or [])
+    return {
+        "writing": _dedup_preserve(wrt),
+        "words": _dedup_preserve(wds),
+        "literacy": _dedup_preserve(lit),
+        "polyphones": _dedup_preserve(poly),
+    }
+
+
+def _collect_unit_page_span(
+    subj: str,
+    u_info: dict,
+    u_kps: list[dict],
+    u_words: list[dict] | None = None,
+) -> str:
+    pages: list[int] = []
+    if subj == "chinese":
+        pages.extend(it.get("page") for it in (u_info.get("items") or []) if it.get("page") is not None)
+    else:
+        if u_info.get("page") is not None:
+            pages.append(u_info["page"])
+    for k in u_kps:
+        pages.extend(p for p in (k.get("pages") or []) if p is not None)
+    for w in (u_words or []):
+        if w.get("page") is not None:
+            pages.append(w["page"])
+    return _page_span(pages)
+
+
 def build_review_items(
     child_id: str,
     subjects: list[str],
@@ -605,6 +665,7 @@ def build_review_items(
 
     review_items: list[dict] = []
     weak_units_diag: list[dict] = []
+    unit_summaries: list[dict] = []
 
     for subj in subjects:
         cur = load_curriculum(subj, grade, term)
@@ -612,12 +673,24 @@ def build_review_items(
         unit_goals = know.get("unit_goals", {})
         all_kps = know.get("knowledge_points", [])
         cur_units = {int(u["no"]): u for u in cur.get("units", [])}
+        lesson_tables, garden_tables = load_chinese_lesson_tables(grade, term, cur) if subj == "chinese" else ({}, {})
+        wl_by_unit = load_english_wordlist(grade, term) if subj == "english" else {}
 
         for u_no in units_by_subject[subj]:
             u_info = cur_units.get(u_no, {})
             u_title = u_info.get("title") or (f"第 {u_no} 单元（{u_info.get('kind', '阅读')}）" if subj == "chinese" else f"第 {u_no} 单元")
             u_kps = [k for k in all_kps if int(k.get("unit", 0)) == u_no]
             u_goal = unit_goals.get(str(u_no), "")
+            u_words = wl_by_unit.get(u_no, []) if subj == "english" else []
+            u_page_span = _collect_unit_page_span(subj, u_info, u_kps, u_words)
+            summary_title = u_title if subj == "chinese" else f"第 {u_no} 单元 · {u_title}"
+            unit_summaries.append({
+                "subject": subj,
+                "unit": u_no,
+                "title": summary_title,
+                "page_span": u_page_span,
+                "goal": u_goal,
+            })
 
             stat = unit_rates.get((subj, u_no))
             rate = round(stat["score"] / stat["total"] * 100) if (stat and stat["total"] > 0) else None
@@ -652,30 +725,60 @@ def build_review_items(
             else:
                 cmd = f'python3 "$SKILL_DIR/scripts/generate_dictation.py" --subject english --grade {grade} --term {term} --units {u_no} --count 10 -o dict_u{u_no}.json'
 
-            steps = [f"对照单元目标梳理核心考点：{u_goal or u_title}"]
+            steps = [f"对照单元目标梳理核心考点：{u_goal or u_title}" + (f"（教材 {u_page_span}）" if u_page_span else "")]
             if err_types:
                 steps.append(f"重点排查易错点：{'、'.join(err_types[:4])}")
             if u_mistakes:
                 steps.append(f"重做本单元错题库记录 {len(u_mistakes)} 题（其中到期 {len(u_due)} 题）并口头说清错因")
+            elif subj == "math":
+                steps.append("完成今日练习单（含本单元基础题 + 1–2 道解决问题应用题），讲清数量关系")
+            elif subj == "chinese":
+                steps.append("完成今日练习单（看拼音写词语 + 字词运用 + 短篇微阅读），朗读课文重点段")
             else:
-                steps.append("完成 8–12 道基础+变式巩固题，错题当日入库")
+                steps.append("听读核心词句并完成今日巩固练习单，开口问答 1 组核心句型")
+
+            chinese_focus = _collect_chinese_unit_vocab(lesson_tables, garden_tables, u_no) if subj == "chinese" else None
+            english_focus = (
+                {
+                    "big_question": u_info.get("big_question") or "",
+                    "focus": u_info.get("letters_in_focus") or u_info.get("sounds_in_focus") or "",
+                    "words": [w for w in u_words if w.get("core")] or u_words[:10],
+                }
+                if subj == "english"
+                else None
+            )
+            compact_mistakes = [
+                {
+                    "id": m.get("id", ""),
+                    "subject": subj,
+                    "unit": u_no,
+                    "error_type": m.get("error_type", ""),
+                    "stem": m.get("stem", ""),
+                    "knowledge_points": m.get("knowledge_points") or [],
+                }
+                for m in u_mistakes
+            ]
 
             review_items.append({
                 "subject": subj,
                 "unit": u_no,
                 "title": f"U{u_no} {u_title}",
+                "page_span": u_page_span,
                 "unit_goal": u_goal,
                 "practice_rate": rate,
                 "mistake_count": len(u_mistakes),
                 "due_count": len(u_due),
                 "is_weak": is_weak,
                 "error_types": err_types[:5],
-                "kps": [{"id": k["id"], "name": k["name"], "level": k["level"]} for k in u_kps[:6]],
+                "kps": [{"id": k["id"], "name": k["name"], "level": k["level"]} for k in u_kps],
+                "mistakes": compact_mistakes,
+                "chinese_focus": chinese_focus,
+                "english_focus": english_focus,
                 "steps": steps,
                 "companion_cmd": cmd,
             })
 
-    # 薄弱单元优先排在复习前列，同优先级内按学科交错、单元升序
+    # 薄弱单元优先排在复习前列，同优先级内按单元升序、学科顺序排列
     review_items.sort(key=lambda x: (0 if x["is_weak"] else 1, x["unit"], SUBJECT_ORDER.index(x["subject"])))
 
     diag = {
@@ -683,6 +786,7 @@ def build_review_items(
         "active_mistakes": len(active_mistakes),
         "due_mistakes": len(due_mistakes),
         "mistake_subjects": sorted({m.get("subject", "") for m in active_mistakes if m.get("subject")}),
+        "unit_summaries": unit_summaries,
     }
     return review_items, active_mistakes, diag
 
@@ -749,17 +853,39 @@ def schedule_review_days(
             active_slots[p_cursor]["phase"] = pname
             p_cursor += 1
 
-    # 将 review_items 分配给第 1 阶段（或全部天当 S==1）
+    # 将 review_items 跨学科均衡分配给第 1 阶段（或全部天当 S==1）
     p1_slots = [s for s in active_slots if s["phase"].startswith("基础") or s["phase"] == "考前冲刺清单"]
-    for idx, item in enumerate(review_items):
-        slot = p1_slots[idx % len(p1_slots)]
+    by_subj_queues: list[list[dict]] = [
+        sorted(
+            [it for it in review_items if it["subject"] == subj],
+            key=lambda x: (0 if x["is_weak"] else 1, x["unit"]),
+        )
+        for subj in subjects
+    ]
+    ordered_items: list[dict] = []
+    max_q = max((len(q) for q in by_subj_queues), default=0)
+    for round_idx in range(max_q):
+        for q in by_subj_queues:
+            if round_idx < len(q):
+                ordered_items.append(q[round_idx])
+
+    for item in ordered_items:
+        subj = item["subject"]
+        slot = min(
+            p1_slots,
+            key=lambda s: (
+                sum(1 for t in s["tasks"] if t["subject"] == subj),
+                len(s["tasks"]),
+                s["day_no"],
+            ),
+        )
         weak_tag = "【薄弱优先】" if item["is_weak"] else ""
         slot["tasks"].append({
             "kind": "review_unit",
             "subject": item["subject"],
             "unit": item["unit"],
             "title": f"{weak_tag}{SUBJECT_CN[item['subject']]} · {item['title']}",
-            "page_span": "",
+            "page_span": item.get("page_span", ""),
             "detail": item,
             "steps": list(item["steps"]),
             "companion_cmd": item["companion_cmd"],
@@ -773,7 +899,7 @@ def schedule_review_days(
                 "unit": None,
                 "title": f"{SUBJECT_CN[subj]} · 阶段基础巩固抽查",
                 "page_span": "",
-                "steps": ["抽测本阶段重点字词/口算/核心句型", "检查错因并标记重点"],
+                "steps": ["抽测本阶段重点字词/口算/应用题/核心句型", "检查错因并标记重点"],
                 "companion_cmd": "",
             })
 
@@ -786,16 +912,32 @@ def schedule_review_days(
             sub_m = mistake_pool[i * chunk_size : (i + 1) * chunk_size]
             if not sub_m:
                 sub_m = mistake_pool[:3]
-            m_stems = [f"[{m.get('id', '')}] {m.get('stem', '')[:28]}" for m in sub_m[:4]]
+            m_details = [
+                {
+                    "id": m.get("id", ""),
+                    "subject": m.get("subject", subjects[0]),
+                    "unit": m.get("unit"),
+                    "error_type": m.get("error_type", ""),
+                    "stem": m.get("stem", ""),
+                    "knowledge_points": m.get("knowledge_points") or [],
+                }
+                for m in sub_m
+            ]
+            m_stems = [
+                f"[{m['id']}] {m['stem'][:72]}{'…' if len(m['stem']) > 72 else ''}"
+                for m in m_details[:4]
+            ]
             slot["tasks"].append({
                 "kind": "mistake_clear",
                 "subject": sub_m[0].get("subject", subjects[0]),
                 "unit": None,
-                "title": f"错题本集中重做与变式巩固（{len(sub_m)} 题）",
+                "title": f"错题本集中清零与变式过关（{len(sub_m)} 题）",
                 "page_span": "",
+                "detail": {"mistakes": m_details},
                 "steps": [
                     f"重点复盘错题：{'；'.join(m_stems)}",
-                    "先遮住答案独立重做，再用 `mistake_bank.py review` 标记通过/未通过",
+                    "先遮住原答案独立重做，再用「同构变式 + 迁移变式」检验是否真正掌握",
+                    "请家长在答案册记录复核结果（连续做对 2 次即可移出待复习）",
                 ],
                 "companion_cmd": 'python3 "$SKILL_DIR/scripts/mistake_bank.py" due --child <孩子称呼>',
             })
@@ -805,8 +947,9 @@ def schedule_review_days(
             "subject": w_it["subject"],
             "unit": w_it["unit"],
             "title": f"{SUBJECT_CN[w_it['subject']]} · {w_it['title']} 专项补弱",
-            "page_span": "",
-            "steps": w_it["steps"][:2] + ["按「理解→基础→变式」做 6–10 道专项题"],
+            "page_span": w_it.get("page_span", ""),
+            "detail": w_it,
+            "steps": w_it["steps"][:2] + ["按「理解→基础→变式应用」完成每日专项巩固单"],
             "companion_cmd": w_it["companion_cmd"],
         })
 
@@ -829,27 +972,41 @@ def schedule_review_days(
             "kind": "mock_exam",
             "subject": subj,
             "unit": None,
+            "recommended_minutes": 50,
             "title": f"{SUBJECT_CN[subj]} · 模拟综合自测与订正",
             "page_span": "",
+            "detail": {"exam_kind": exam_kind, "units": u_list},
             "steps": [
-                f"限时完成 1 份{SUBJECT_CN[subj]}阶段自测卷（难度以巩固基础为主）",
-                "用 `practice_log.py record --sync-mistakes` 记成绩并同步错题",
+                f"建议预留整块 45–60 分钟独立完成 1 份{SUBJECT_CN[subj]}阶段自测卷（难度以巩固基础为主）",
+                "先自己检查 5 分钟，再对照家长版阅卷表批改并把错题补录进错题本",
             ],
             "companion_cmd": f'python3 "$SKILL_DIR/scripts/plan_exam.py" --subject {subj} --grade {grade} --term {term} --kind {exam_kind}{u_arg}',
         })
 
     # 第 4 阶段（或 S==1 合并）：考前回归课本与错题复盘
     p4_slots = [s for s in active_slots if "回归课本" in s["phase"] or s["phase"] == "考前冲刺清单"]
+    pitfalls: list[str] = []
+    if "math" in subjects:
+        pitfalls.append("数学：看清加减乘除符号、算式单位和答语；解决问题先圈出关键条件再列式")
+    if "chinese" in subjects:
+        pitfalls.append("语文：看拼音写词语盯紧前后鼻音与声调；微阅读回原文画依据句再作答")
+    if "english" in subjects:
+        pitfalls.append("英语：看清字母大小写、单复数和问句答语匹配，不漏听关键信息")
+    if mistake_pool:
+        top_errs = _dedup_preserve([str(m.get("error_type") or "").strip() for m in mistake_pool if m.get("error_type")])[:4]
+        if top_errs:
+            pitfalls.append(f"个人高频错因预警：{'、'.join(top_errs)}（动笔前先默念一遍）")
     for slot in p4_slots:
         slot["tasks"].append({
             "kind": "final_recap",
             "subject": "general",
             "unit": None,
-            "title": "考前轻装回归：翻看课本目录、古诗/单词/公式与高频错题",
+            "title": "考前轻装回归：翻看课本目录、《考前急救锦囊》与热身 5 分钟",
             "page_span": "",
+            "detail": {"pitfalls": pitfalls},
             "steps": [
-                "不刷难题、不做大卷，只看错题本标记题与基础概念",
-                "口算/听写 5 分钟保持手感，早休息保证专注力",
+                "不刷难题、不做大卷，对照《考前急救锦囊》过一遍课本例题、古诗与易错字词",
+                "完成 5 分钟轻热身练习保持手感，按时休息保证考场专注力",
             ],
             "companion_cmd": 'python3 "$SKILL_DIR/scripts/mistake_bank.py" export --child <孩子称呼>',
         })
@@ -1187,6 +1344,7 @@ def cmd_create(args) -> int:
         review_items, mistake_pool, diag = build_review_items(
             child["id"], subjects, t_grade, t_term, units_by_subject, start_d.isoformat()
         )
+        unit_summaries.extend(diag.pop("unit_summaries", []))
         schedule_review_days(review_slots, review_items, mistake_pool, subjects, t_grade, t_term, units_by_subject)
 
         items_by_subj: dict[str, list[dict]] = {}
@@ -1240,6 +1398,7 @@ def cmd_create(args) -> int:
             review_items, mistake_pool, diag = build_review_items(
                 child["id"], subjects, t_grade, t_term, units_by_subject, start_d.isoformat()
             )
+            unit_summaries.extend(diag.pop("unit_summaries", []))
             schedule_review_days(slots, review_items, mistake_pool, subjects, t_grade, t_term, units_by_subject)
         else:
             items_by_subj: dict[str, list[dict]] = {}
@@ -1308,7 +1467,7 @@ def cmd_create(args) -> int:
 
     artifacts: dict[str, dict | None] = {"plan": None, "guide": None}
     if not args.no_render:
-        plan_md = render_plan_markdown(plan)
+        plan_md = render_plan_markdown(plan, dev_hints=getattr(args, "dev_hints", False))
         artifacts["plan"] = write_rendered_output(
             plan_md,
             pdir / f"{plan_id}_学习计划.pdf",
@@ -1317,12 +1476,15 @@ def cmd_create(args) -> int:
             chrome=args.chrome,
         )
         if args.with_guide:
-            if args.mode not in ("preview", "holiday"):
-                sys.exit("错误：--with-guide 仅适用于预习计划（--mode preview / holiday）。")
-            guide_md = render_preview_guide_markdown(plan)
+            if args.mode == "review":
+                guide_md = render_review_guide_markdown(plan)
+                guide_pdf = pdir / f"{plan_id}_复习导学卡.pdf"
+            else:
+                guide_md = render_preview_guide_markdown(plan)
+                guide_pdf = pdir / f"{plan_id}_预习导学单.pdf"
             artifacts["guide"] = write_rendered_output(
                 guide_md,
-                pdir / f"{plan_id}_预习导学单.pdf",
+                guide_pdf,
                 md_only=args.md_only,
                 keep_md=args.keep_md,
                 chrome=args.chrome,
@@ -1599,10 +1761,14 @@ def cmd_render(args) -> int:
     plan, pfile = load_plan(child["id"], args.plan)
     day_filter = set(parse_int_spec(args.days)) if args.days else None
     if args.guide:
-        md_text = render_preview_guide_markdown(plan, day_filter=day_filter)
-        out_path = args.out or (pfile.parent / f"{plan['plan_id']}_预习导学单.pdf")
+        if plan["mode"] == "review":
+            md_text = render_review_guide_markdown(plan, day_filter=day_filter)
+            out_path = args.out or (pfile.parent / f"{plan['plan_id']}_复习导学卡.pdf")
+        else:
+            md_text = render_preview_guide_markdown(plan, day_filter=day_filter)
+            out_path = args.out or (pfile.parent / f"{plan['plan_id']}_预习导学单.pdf")
     else:
-        md_text = render_plan_markdown(plan)
+        md_text = render_plan_markdown(plan, dev_hints=getattr(args, "dev_hints", False))
         out_path = args.out or (pfile.parent / f"{plan['plan_id']}_学习计划.pdf")
 
     res = write_rendered_output(
@@ -1675,6 +1841,19 @@ def cmd_materialize(args) -> int:
                 })
                 continue
 
+            if kind == "preview_item" and subj in ("chinese", "english"):
+                manual_tasks.append({
+                    "day_no": d_no,
+                    "date": d["date"],
+                    "kind": kind,
+                    "subject": subj,
+                    "unit": unit,
+                    "title": title,
+                    "reason": "新课预习不宜直接发空白听写单；请用 study_plan.py export-specs 生成含注音认读/词语理解与初读小问的预习热身单（preview_sheet）",
+                    "companion_cmd": task.get("companion_cmd", ""),
+                })
+                continue
+
             if subj == "math":
                 gen_type = "daily" if (kind in ("review_unit", "weak_drill") and unit is not None) else "oral"
             else:
@@ -1696,6 +1875,7 @@ def cmd_materialize(args) -> int:
                     "--grade", str(grade),
                     "--term", term,
                     "--current-unit", str(unit),
+                    "--strict-unit",
                     "--count", "12",
                     "--child-id", child["id"],
                     "--child-nickname", child["nickname"],
@@ -1704,15 +1884,24 @@ def cmd_materialize(args) -> int:
                 if res.returncode == 0 and out_json.exists():
                     used_generator = "generate_daily_practice.py"
                 else:
-                    gen_type = "oral"
-                    stem = f"day{d_no:02d}_{subj}{u_part}_oral"
-                    out_json = day_dir / f"{stem}.json"
+                    manual_tasks.append({
+                        "day_no": d_no,
+                        "date": d["date"],
+                        "kind": kind,
+                        "subject": subj,
+                        "unit": unit,
+                        "title": title,
+                        "reason": "该单元属概念/几何等非纯口算单元，请用 study_plan.py export-specs 生成含应用题的复习练习单",
+                        "companion_cmd": task.get("companion_cmd", ""),
+                    })
+                    continue
 
             if subj == "math" and gen_type == "oral":
+                count_str = "8" if kind == "preview_item" else "15"
                 base_args = [
                     "--grade", str(grade),
                     "--term", term,
-                    "--count", "15",
+                    "--count", count_str,
                     "--seed", str(d_no),
                     "--child-id", child["id"],
                     "--child-nickname", child["nickname"],
@@ -1722,8 +1911,20 @@ def cmd_materialize(args) -> int:
                     "generate_oral_math.py",
                     base_args + (["--units", str(unit)] if unit is not None else []),
                 )
+                if res.returncode != 0 and kind == "preview_item" and unit is not None:
+                    manual_tasks.append({
+                        "day_no": d_no,
+                        "date": d["date"],
+                        "kind": kind,
+                        "subject": subj,
+                        "unit": unit,
+                        "title": title,
+                        "reason": "该预习单元属概念/几何等非纯口算单元，禁止跨单元混入未学口算；请用 study_plan.py export-specs 生成本课预习轻热身单（preview_sheet）",
+                        "companion_cmd": task.get("companion_cmd", ""),
+                    })
+                    continue
                 if res.returncode != 0 and unit is not None:
-                    # 几何/概念等非计算单元自动降级为本册热身口算
+                    # 非预习项通用兜底：降级为本册热身口算
                     res = _run_py_script("generate_oral_math.py", base_args)
                 if res.returncode == 0 and out_json.exists():
                     used_generator = "generate_oral_math.py"
@@ -1805,6 +2006,8 @@ def cmd_materialize(args) -> int:
                     "--stem", stem,
                     "--overwrite",
                 ]
+                if gen_type in ("daily", "oral", "dictation"):
+                    r_args.append("--compact")
                 if args.md_only:
                     r_args.append("--md-only")
                 if args.chrome:
@@ -1851,6 +2054,530 @@ def cmd_materialize(args) -> int:
     return 0
 
 
+def _build_task_worksheet_spec(
+    plan: dict,
+    d: dict,
+    task: dict,
+    day_dir: Path,
+    ctx: dict,
+    *,
+    used_fnames: set[str] | None = None,
+) -> dict:
+    """为单个计划任务构建结构化出题规格（spec），供大模型直接生成高质量练习单。"""
+    d_no = int(d["day_no"])
+    target = plan["target"]
+    grade = int(target["grade"])
+    term = target["term"]
+    stage_units = (target.get("units") or {})
+    if d.get("stage") and plan.get("stages"):
+        st_cfg = next((s for s in plan["stages"] if s.get("stage") == d["stage"]), None)
+        if st_cfg:
+            grade = int(st_cfg["grade"])
+            term = st_cfg["term"]
+            if st_cfg.get("units"):
+                stage_units = st_cfg["units"]
+
+    kind = task.get("kind", "")
+    is_preview = kind.startswith("preview_")
+    subj = task.get("subject", "general")
+    unit = task.get("unit")
+    detail = task.get("detail") or {}
+
+    def _get_subj_ctx(s: str) -> dict:
+        key = (s, grade, term)
+        if key not in ctx["subj"]:
+            cur = load_curriculum(s, grade, term)
+            know = load_knowledge(s, grade, term)
+            lesson_t, garden_t = load_chinese_lesson_tables(grade, term, cur) if s == "chinese" else ({}, {})
+            eng_wl = load_english_wordlist(grade, term) if s == "english" else {}
+            ctx["subj"][key] = {
+                "cur": cur,
+                "cur_units": {int(u["no"]): u for u in cur.get("units", [])},
+                "know": know,
+                "kps": know.get("knowledge_points", []),
+                "lesson_tables": lesson_t,
+                "garden_tables": garden_t,
+                "eng_wordlist": eng_wl,
+            }
+        return ctx["subj"][key]
+
+    unit_kps: list[dict] = []
+    vocab_scope: dict = {}
+    has_oral_topic: bool | None = None
+    target_mistakes: list[dict] = []
+
+    if subj in SUBJECT_CN and unit is not None:
+        sc = _get_subj_ctx(subj)
+        u_info = sc["cur_units"].get(int(unit), {})
+        all_unit_kps = [
+            {
+                "id": k["id"],
+                "name": k["name"],
+                "level": k.get("level", ""),
+                "pages": k.get("pages") or [],
+                "error_types": k.get("error_types") or [],
+            }
+            for k in sc["kps"]
+            if int(k.get("unit", 0)) == int(unit)
+        ]
+        unit_kps = all_unit_kps
+        if is_preview and detail.get("kps"):
+            kp_by_id = {k["id"]: k for k in all_unit_kps}
+            narrowed: list[dict] = []
+            for dk in detail["kps"]:
+                kid = dk.get("id")
+                if kid and kid in kp_by_id:
+                    narrowed.append(kp_by_id[kid])
+                elif kid:
+                    narrowed.append({
+                        "id": kid,
+                        "name": dk.get("name", ""),
+                        "level": dk.get("level", ""),
+                        "pages": [],
+                        "error_types": [],
+                    })
+            if narrowed:
+                unit_kps = narrowed
+
+        if subj == "math":
+            catalog = generate_oral_math.TOPIC_UNITS.get((grade, term), {})
+            has_oral_topic = any(int(unit) in us for us in catalog.values())
+        elif subj == "chinese":
+            has_lesson_vocab = is_preview and any(
+                detail.get(k) for k in ("literacy", "polyphones", "writing", "words")
+            )
+            if has_lesson_vocab:
+                vocab_scope = {
+                    "scope_level": "lesson",
+                    "lesson_title": detail.get("title", ""),
+                    "literacy": list(detail.get("literacy") or []),
+                    "polyphones": list(detail.get("polyphones") or []),
+                    "writing": list(detail.get("writing") or []),
+                    "words": list(detail.get("words") or []),
+                }
+            else:
+                vocab_scope = _collect_chinese_unit_vocab(sc["lesson_tables"], sc["garden_tables"], int(unit))
+        elif subj == "english":
+            if is_preview and detail.get("words"):
+                vocab_scope = {
+                    "scope_level": "lesson_chunk",
+                    "big_question": detail.get("big_question") or u_info.get("big_question") or "",
+                    "focus": detail.get("focus") or u_info.get("letters_in_focus") or u_info.get("sounds_in_focus") or "",
+                    "words": list(detail["words"]),
+                }
+            else:
+                u_words = sc["eng_wordlist"].get(int(unit), [])
+                vocab_scope = {
+                    "big_question": u_info.get("big_question") or "",
+                    "focus": u_info.get("letters_in_focus") or u_info.get("sounds_in_focus") or "",
+                    "words": u_words,
+                }
+
+        if not is_preview:
+            target_mistakes = [
+                {
+                    "id": m.get("id", ""),
+                    "subject": m.get("subject", subj),
+                    "unit": m.get("unit"),
+                    "error_type": m.get("error_type", ""),
+                    "stem": m.get("stem", ""),
+                    "knowledge_points": m.get("knowledge_points") or [],
+                    "source_exam": m.get("source_exam", ""),
+                }
+                for m in ctx["active_mistakes"]
+                if m.get("subject") == subj and m.get("unit") == unit
+            ]
+
+    if kind == "mistake_clear":
+        m_ids = [m.get("id") for m in (detail.get("mistakes") or []) if m.get("id")]
+        by_id = {m.get("id"): m for m in ctx["active_mistakes"] if m.get("id")}
+        for mid in m_ids:
+            m = by_id.get(mid)
+            if m:
+                target_mistakes.append({
+                    "id": m.get("id", ""),
+                    "subject": m.get("subject", subj),
+                    "unit": m.get("unit"),
+                    "error_type": m.get("error_type", ""),
+                    "stem": m.get("stem", ""),
+                    "knowledge_points": m.get("knowledge_points") or [],
+                    "source_exam": m.get("source_exam", ""),
+                })
+        if not target_mistakes and detail.get("mistakes"):
+            target_mistakes = list(detail["mistakes"])
+
+    # 生成建议文件命名与结构蓝图
+    if kind in ("review_unit", "weak_drill"):
+        tag = "weak" if kind == "weak_drill" else "review"
+        u_part = f"_u{unit}" if unit is not None else ""
+        fname = f"day{d_no:02d}_{subj}{u_part}_{tag}.json"
+        rec_kind = "review_sheet"
+        if subj == "math":
+            if has_oral_topic:
+                sec_bp = [
+                    {"section_name": "基础计算与概念巩固", "count": "4-5 题", "notes": "紧扣本单元算理与基础运算（含竖式/填空）"},
+                    {"section_name": "解决问题（本单元应用题）", "count": "1-2 题（必含）", "layout": "lines", "workspace_height_mm": 24, "notes": "紧扣本单元生活情境，要求列式、单位与完整答语"},
+                ]
+            else:
+                sec_bp = [
+                    {"section_name": "概念辨析与基础填空", "count": "4-5 题", "notes": "本单元属非口算（如认识三位数/几何/时间）单元，严禁插入无关旧单元乘除法口算！"},
+                    {"section_name": "解决问题（本单元应用题）", "count": "1-2 题（必含）", "layout": "lines", "workspace_height_mm": 24, "notes": "围绕本单元数感/几何/计量实际问题出题，留足作答空间"},
+                ]
+        elif subj == "chinese":
+            sec_bp = [
+                {"section_name": "看拼音写词语", "count": "4-5 词（必含）", "notes": "使用 {{pinyin_tianzige py=\"音节1 音节2\"}}，词语严格取自本单元 vocab_scope，逐字核对声调与前后鼻音"},
+                {"section_name": "字词句运用与易错辨析", "count": "2-3 题", "notes": "围绕本单元多音字、形近字组词、标点/句式仿写或句子排序（注意逐项复核答案序号）"},
+                {"section_name": "微阅读", "count": "1 段短文 + 2-3 小题（必含）", "notes": "在 section 上写 passage（80-160 字，题材呼应本单元），设问覆盖提取信息与词句理解"},
+            ]
+        else:
+            sec_bp = [
+                {"section_name": "字母与核心词汇运用", "count": "3-4 题", "notes": "紧扣本单元 Letters/Sounds 与核心词汇"},
+                {"section_name": "情景问答与微对话阅读", "count": "1 段对话 + 2 小题", "notes": "在 section 上写 passage（30-60 词情景对话），配 2 道基础理解题"},
+            ]
+    elif kind == "preview_item":
+        u_part = f"_u{unit}" if unit is not None else ""
+        fname = f"day{d_no:02d}_{subj}{u_part}_preview.json"
+        rec_kind = "preview_sheet"
+        if subj == "math":
+            non_oral_tip = (
+                "（本单元属概念/几何/计量单元，严禁混入未学单元口算）"
+                if has_oral_topic is False
+                else "（紧扣本课例题数字范围，不做跨单元拔高计算）"
+            )
+            sec_bp = [
+                {"section_name": "旧知唤醒热身", "count": "2 题", "notes": "紧扣 prereqs 前置旧知出最基础衔接小题，帮孩子从已学自然过渡"},
+                {"section_name": "看书例题仿练（试一试）", "count": "2-3 题", "notes": f"对照 {task.get('page_span') or '教材对应页'} 例题出同构基础入门题（全部 tier='基础'）{non_oral_tip}"},
+                {"section_name": "生活入门小问", "count": "1 题", "layout": "lines", "workspace_height_mm": 20, "notes": "1 道单步日常应用小问，体会新知识在生活中的用处"},
+            ]
+        elif subj == "chinese":
+            lesson_title = detail.get("title") or task.get("title", "")
+            sec_bp = [
+                {"section_name": "生字注音与多音字初认", "count": "3-4 题（必含）", "notes": "围绕本课 vocab_scope 的 literacy/polyphones 出选正确读音、拼音连线或辨音组词，严禁直接出空白默写"},
+                {"section_name": "新词理解与句式仿说", "count": "2 题", "notes": "用本课词语表做选词填空、搭配或简单造句（可配 2-3 个本课 writing 字的 {{pinyin_tianzige py=\"...\"}} 看拼音写字热身）"},
+                {"section_name": "初读课文小问答", "count": "1-2 题", "notes": f"结合《{lesson_title}》（{task.get('page_span') or '教材对应页'}）设 1-2 道「带着问题读课文」的浅层信息提取/口头表达题"},
+            ]
+        else:
+            sec_bp = [
+                {"section_name": "字母/语音与核心词初认", "count": "3 题", "notes": "紧扣本段 focus 与 vocab_scope.words 做认读选词、中英配对或四线三格字母描摹（不考盲拼默写）"},
+                {"section_name": "情景微对话初体验", "count": "1 段微对话 + 2 小题", "notes": "在 section 上写 passage（20-40 词极简情景对话），配 2 道基础理解或问答配对题"},
+            ]
+    elif kind == "preview_recap":
+        fname = f"day{d_no:02d}_preview_recap.json"
+        rec_kind = "preview_sheet"
+        sec_bp = [
+            {"section_name": "阶段预习轻复盘热身", "count": "4-5 题", "notes": "仅回顾前几天已预习字词、单词或数学例题的基本印象（以选择/配对/指认题为主，不求默写满分）"}
+        ]
+    elif kind == "preview_showcase":
+        fname = f"day{d_no:02d}_preview_showcase.json"
+        rec_kind = "preview_sheet"
+        sec_bp = [
+            {"section_name": "预习成果趣味展示卡", "count": "3-4 题", "notes": "含「给家长当小老师讲 1 道例题」+ 语文趣味辨音/组词 + 英语情景问答（重表达与兴趣）"}
+        ]
+    elif kind == "preview_consolidate":
+        fname = f"day{d_no:02d}_{subj}_preview_consolidate.json"
+        rec_kind = "preview_sheet"
+        sec_bp = [
+            {"section_name": "预习轻巩固热身", "count": "3-4 题", "notes": "延续近期已预习内容做 5 分钟轻诵读与入门小练习，标出待问小问题"}
+        ]
+    elif kind == "mistake_clear":
+        fname = f"day{d_no:02d}_mistake_clear.json"
+        rec_kind = "review_sheet"
+        sec_bp = [
+            {
+                "section_name": "错题同构变式过关",
+                "count": f"{len(target_mistakes)} 题（每道错题配 1 道同构变式）",
+                "notes": "保持同考点、换数字/词句；务必写 source_mistake={original, error_type, variant_kind='同构变式'}",
+            },
+            {
+                "section_name": "错题迁移防错巩固",
+                "count": f"{max(1, min(4, len(target_mistakes)))} 题（重点高频错因各配 1 道迁移变式）",
+                "notes": "调整提问方式或条件顺序，检验真懂而非背答案；写 source_mistake.variant_kind='迁移变式'",
+            },
+        ]
+    elif kind == "mock_exam":
+        ex_kind = detail.get("exam_kind") or "unit"
+        fname = f"day{d_no:02d}_{subj}_{ex_kind}_mock.json"
+        rec_kind = ex_kind
+        sec_bp = [
+            {
+                "section_name": "100分综合模拟卷（按 REFERENCE.md 整卷结构）",
+                "count": "整卷 1 份（建议 45-60 分钟完成）",
+                "notes": "数学含基础口算/概念/解决问题；语文含字词句/阅读/写话或习作；英语含词汇/句型/微阅读",
+            }
+        ]
+    elif kind == "final_recap":
+        fname = f"day{d_no:02d}_recap_warmup.json"
+        rec_kind = "review_sheet"
+        sec_bp = [
+            {
+                "section_name": "考前 5 分钟轻热身（只查基础，不做难题）",
+                "count": "4-6 题",
+                "notes": "搭配《考前急救锦囊》使用：涵盖基本计算/常见单位/看拼音写词语/易错古诗默写各 1-2 小题，定心提信心",
+            }
+        ]
+    else:
+        fname = f"day{d_no:02d}_{subj}_{kind or 'drill'}.json"
+        rec_kind = "review_sheet"
+        sec_bp = [
+            {"section_name": "阶段基础巩固", "count": "5-6 题", "notes": "覆盖本阶段核心概念、基础计算/字词与 1 道综合应用题"}
+        ]
+
+    if used_fnames is not None:
+        stem_p = Path(fname).stem
+        ext_p = Path(fname).suffix or ".json"
+        cand = fname
+        seq = 2
+        while cand in used_fnames:
+            cand = f"{stem_p}_{seq}{ext_p}"
+            seq += 1
+        used_fnames.add(cand)
+        fname = cand
+
+    if is_preview:
+        quality_checklist = [
+            "每份生成后运行 validate_exam.py 与 verify_exam.py，务必 0 error",
+            "预习定位为低门槛入门，所有题目以 tier='基础' 为主，严禁拔高难题或跨单元超前内容",
+            "数学必须紧扣 prereqs 旧知唤醒与本课例题仿练，非计算单元严禁混入未学口算",
+            "语文严格限于本课 vocab_scope 字词，以注音辨读、词语理解与初读小问为主，严禁对未学新课出空白默写（如用 {{pinyin_tianzige}} 仅写 {{pinyin_tianzige py=\"...\"}}）",
+            "英语以字母/语音认读、词义配对和 20-40 词极简微对话为主，不考盲拼默写",
+        ]
+    else:
+        quality_checklist = [
+            "每份生成后运行 validate_exam.py 与 verify_exam.py，务必 0 error",
+            "数学每日练习单必须至少包含 1-2 道解决问题（应用题），非口算单元严禁填入无关旧口算",
+            "语文每日练习单必须包含看拼音写词语（{{pinyin_tianzige}}）与微阅读（section.passage + 2-3 小题）",
+            "严禁逐字抄写原错题或出现「待补/占位符」；交卷前逐题复核答案（如句序、竖式、拼音声调）",
+        ]
+
+    spec = {
+        "task_kind": kind,
+        "title": task.get("title", ""),
+        "subject": subj,
+        "unit": unit,
+        "units": detail.get("units") or ([unit] if unit is not None else (stage_units.get(subj) or [])),
+        "grade": grade,
+        "term": term,
+        "page_span": task.get("page_span", ""),
+        "minutes": task.get("minutes", 15),
+        "recommended_minutes": task.get("recommended_minutes"),
+        "recommended_kind": rec_kind,
+        "has_oral_topic": has_oral_topic,
+        "suggested_json_path": str(day_dir / fname),
+        "knowledge_points": unit_kps,
+        "prereqs": list(detail.get("prereqs") or []),
+        "error_types": list(detail.get("error_types") or []),
+        "target_mistakes": target_mistakes,
+        "vocab_scope": vocab_scope,
+        "section_blueprint": sec_bp,
+        "quality_checklist": quality_checklist,
+    }
+    return spec
+
+
+def cmd_export_specs(args) -> int:
+    child = resolve_child(args.child)
+    plan, pfile = load_plan(child["id"], args.plan)
+    day_filter = set(parse_int_spec(args.days)) if args.days else None
+    all_day_nos = {d["day_no"] for d in plan["days"]}
+    if day_filter is not None:
+        missing = sorted(day_filter - all_day_nos)
+        if missing:
+            sys.exit(f"错误：计划 {plan['plan_id']} 中不存在 Day {missing}")
+
+    target_days = [
+        d for d in plan["days"]
+        if not d.get("is_rest") and (day_filter is None or d["day_no"] in day_filter)
+    ]
+    if not target_days:
+        sys.exit("错误：指定筛选下没有可导出规格的学习日。")
+
+    bank = load_bank(child["id"])
+    active_mistakes = [m for m in bank.get("mistakes", []) if not m.get("mastered")]
+    ctx = {"subj": {}, "active_mistakes": active_mistakes}
+
+    materials_root = pfile.parent / "materials"
+    materials_root.mkdir(parents=True, exist_ok=True)
+    specs_index: list[dict] = []
+
+    for d in target_days:
+        d_no = int(d["day_no"])
+        day_dir = materials_root / f"day_{d_no:02d}"
+        day_dir.mkdir(parents=True, exist_ok=True)
+        used_fnames: set[str] = set()
+        ws_specs = [
+            _build_task_worksheet_spec(plan, d, t, day_dir, ctx, used_fnames=used_fnames)
+            for t in d.get("tasks") or []
+        ]
+        day_spec = {
+            "schema": 1,
+            "plan_id": plan["plan_id"],
+            "child": plan["child"],
+            "mode": plan["mode"],
+            "target": plan["target"],
+            "day_no": d_no,
+            "date": d["date"],
+            "weekday": d["weekday"],
+            "phase": d["phase"],
+            "budget_minutes": d.get("budget_minutes", 30),
+            "worksheets": ws_specs,
+        }
+        spec_path = day_dir / "spec.json"
+        spec_path.write_text(json.dumps(day_spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        specs_index.append({
+            "day_no": d_no,
+            "date": d["date"],
+            "phase": d["phase"],
+            "spec_file": str(spec_path),
+            "worksheets": [
+                {
+                    "title": w["title"],
+                    "subject": w["subject"],
+                    "unit": w["unit"],
+                    "recommended_kind": w["recommended_kind"],
+                    "has_oral_topic": w["has_oral_topic"],
+                    "suggested_json_path": w["suggested_json_path"],
+                    "mistakes_count": len(w["target_mistakes"]),
+                }
+                for w in ws_specs
+            ],
+        })
+
+    index_path = args.out or (materials_root / "specs_index.json")
+    index_payload = {
+        "plan_id": plan["plan_id"],
+        "child": plan["child"],
+        "days_exported": [s["day_no"] for s in specs_index],
+        "days": specs_index,
+    }
+    index_path.write_text(json.dumps(index_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({
+        "plan_id": plan["plan_id"],
+        "specs_index": str(index_path),
+        "days_exported": len(specs_index),
+        "worksheets_total": sum(len(s["worksheets"]) for s in specs_index),
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_bundle(args) -> int:
+    child = resolve_child(args.child)
+    plan, pfile = load_plan(child["id"], args.plan)
+    day_filter = set(parse_int_spec(args.days)) if args.days else None
+    target_days = [
+        d for d in plan["days"]
+        if not d.get("is_rest") and (day_filter is None or d["day_no"] in day_filter)
+    ]
+    if not target_days:
+        sys.exit("错误：指定筛选下没有可打包的学习日。")
+
+    materials_root = pfile.parent / "materials"
+    subj_rank = {s: idx for idx, s in enumerate(SUBJECT_ORDER)}
+    day_worksheets: list[dict] = []
+    validation_errors: list[str] = []
+    total_sheets = 0
+
+    for d in target_days:
+        d_no = int(d["day_no"])
+        day_dir = materials_root / f"day_{d_no:02d}"
+        json_paths: list[Path] = []
+        if day_dir.exists():
+            json_paths.extend(
+                sorted(p for p in day_dir.glob("*.json") if p.name not in ("spec.json", "specs_index.json"))
+            )
+        seen_paths = {p.resolve() for p in json_paths}
+        for m_entry in d.get("materials") or []:
+            ep = m_entry.get("exam_json")
+            if ep:
+                p_obj = Path(ep)
+                if p_obj.exists() and p_obj.resolve() not in seen_paths:
+                    json_paths.append(p_obj)
+                    seen_paths.add(p_obj.resolve())
+
+        loaded_ws: list[dict] = []
+        for jp in json_paths:
+            try:
+                data = load_json(jp)
+            except Exception as e:
+                validation_errors.append(f"{jp}: JSON 读取失败 ({e})")
+                continue
+            errs, _warns = validate_exam.validate_exam(data)
+            if errs:
+                validation_errors.extend(f"{jp}: [validate] {e}" for e in errs)
+                continue
+            if not args.skip_verify:
+                verrs, _vwarns, _summary = verify_exam.verify_exam_data(data)
+                if verrs:
+                    validation_errors.extend(f"{jp}: [verify] {e}" for e in verrs)
+                    continue
+            s_val = data.get("subject", "general")
+            loaded_ws.append({
+                "path": str(jp),
+                "subject": s_val,
+                "subject_cn": SUBJECT_CN.get(s_val, s_val),
+                "title": data.get("title", jp.stem),
+                "minutes": int(data.get("suggested_minutes") or 15),
+                "data": data,
+                "_sort_key": (subj_rank.get(s_val, 99), jp.name),
+            })
+
+        loaded_ws.sort(key=lambda x: x["_sort_key"])
+        for ws in loaded_ws:
+            ws.pop("_sort_key", None)
+        total_sheets += len(loaded_ws)
+        day_worksheets.append({"day": d, "worksheets": loaded_ws})
+
+    if validation_errors:
+        joined = "\n  - ".join(validation_errors[:20])
+        sys.exit(f"错误：打包前校验未通过，共 {len(validation_errors)} 处问题：\n  - {joined}")
+
+    if total_sheets == 0:
+        sys.exit(
+            f"错误：未在 {materials_root} 下找到任何有效的每日练习 JSON。"
+            "请先运行 export-specs 并按 spec 生成每日练习单后再执行 bundle。"
+        )
+
+    student_md, parent_md = render_bundle_markdowns(
+        plan,
+        day_worksheets,
+        include_guide=args.include_guide,
+    )
+    nick = plan["child"]["nickname"]
+    t_short = term_short(plan["target"]["grade"], plan["target"]["term"])
+    mode = plan.get("mode", "review")
+    if mode == "preview":
+        s_fname = f"{nick}_{t_short}预习导学与热身册（孩子版）.pdf"
+        p_fname = f"{nick}_{t_short}预习指导与参考答案（家长版）.pdf"
+    elif mode == "holiday":
+        s_fname = f"{nick}_{t_short}假期双轨学习册（孩子版）.pdf"
+        p_fname = f"{nick}_{t_short}假期双轨指导与答案册（家长版）.pdf"
+    else:
+        s_fname = f"{nick}_{t_short}复习练习册（孩子版）.pdf"
+        p_fname = f"{nick}_{t_short}复习答案与指导册（家长版）.pdf"
+    s_out = write_rendered_output(
+        student_md,
+        pfile.parent / s_fname,
+        md_only=args.md_only,
+        keep_md=args.keep_md,
+        chrome=args.chrome,
+    )
+    p_out = write_rendered_output(
+        parent_md,
+        pfile.parent / p_fname,
+        md_only=args.md_only,
+        keep_md=args.keep_md,
+        chrome=args.chrome,
+    )
+    plan["bundle_artifacts"] = {"student": s_out, "parent": p_out, "worksheets_count": total_sheets}
+    save_plan(plan, pfile)
+    print(json.dumps({
+        "plan_id": plan["plan_id"],
+        "worksheets_count": total_sheets,
+        "student_booklet": s_out,
+        "parent_booklet": p_out,
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1875,7 +2602,8 @@ def main() -> int:
     p_create.add_argument("--weekend-minutes", type=int, help="周末每日预算分钟数（默认同 --daily-minutes）")
     p_create.add_argument("--rest-days", help="休息日（不排学习任务），如 sun 或 sat,sun")
     p_create.add_argument("--title", help="自定义计划标题")
-    p_create.add_argument("--with-guide", action="store_true", help="预习/假期计划同时生成可打印《预习导学单》")
+    p_create.add_argument("--with-guide", action="store_true", help="同时生成配套导学：review 模式生成《复习导学卡》，preview/holiday 模式生成《预习导学单》")
+    p_create.add_argument("--dev-hints", action="store_true", help="在计划表中展示配套出题 CLI 命令（默认隐藏，避免家长版出现命令行）")
     p_create.add_argument("--keep-md", action="store_true", help="渲染 PDF 后保留 .md")
     p_create.add_argument("--md-only", action="store_true", help="只输出 .md，不调用 Chrome")
     p_create.add_argument("--no-render", action="store_true", help="只保存 plan.json，不渲染")
@@ -1918,10 +2646,11 @@ def main() -> int:
     p_def.add_argument("--md-only", action="store_true")
     p_def.add_argument("--chrome")
 
-    p_ren = sub.add_parser("render", help="重渲学习计划或预习导学单 PDF")
+    p_ren = sub.add_parser("render", help="重渲学习计划、复习导学卡或预习导学单 PDF")
     p_ren.add_argument("--child", required=True)
     p_ren.add_argument("--plan", help="计划 ID（默认最新计划）")
-    p_ren.add_argument("--guide", action="store_true", help="渲染《预习导学单》而不是计划总表")
+    p_ren.add_argument("--guide", action="store_true", help="渲染导学文档（review 为《复习导学卡》，preview/holiday 为《预习导学单》）")
+    p_ren.add_argument("--dev-hints", action="store_true", help="在计划总表中保留配套出题 CLI 命令")
     p_ren.add_argument("--days", help="导学单只渲染指定天数，如 1-5")
     p_ren.add_argument("-o", "--out", type=Path)
     p_ren.add_argument("--keep-md", action="store_true")
@@ -1937,6 +2666,22 @@ def main() -> int:
     p_mat.add_argument("--chrome", help="Chrome/Chromium/Edge 路径")
     p_mat.add_argument("--json", action="store_true", help="输出 JSON")
 
+    p_exp = sub.add_parser("export-specs", help="导出每日出题结构化规格（含应用题/微阅读/清错变式要求），供模型高质量出题")
+    p_exp.add_argument("--child", required=True)
+    p_exp.add_argument("--plan", help="计划 ID（默认最新计划）")
+    p_exp.add_argument("--days", help="只导出指定天数，如 1-5 或 1,3")
+    p_exp.add_argument("-o", "--out", type=Path, help="汇总 specs_index.json 输出路径")
+
+    p_bun = sub.add_parser("bundle", help="校验每日练习 JSON 并打包为严格分离的《孩子版》与《家长版》PDF")
+    p_bun.add_argument("--child", required=True)
+    p_bun.add_argument("--plan", help="计划 ID（默认最新计划）")
+    p_bun.add_argument("--days", help="只打包指定天数，如 1-5")
+    p_bun.add_argument("--no-include-guide", dest="include_guide", action="store_false", default=True, help="孩子版合订本中不穿插《复习导学卡》")
+    p_bun.add_argument("--skip-verify", action="store_true", help="跳过学科核验 verify_exam.py（仍强制运行格式校验 validate_exam.py）")
+    p_bun.add_argument("--keep-md", action="store_true", help="输出 PDF 后保留 .md")
+    p_bun.add_argument("--md-only", action="store_true", help="只输出 .md，不调用 Chrome")
+    p_bun.add_argument("--chrome", help="Chrome/Chromium/Edge 路径")
+
     args = ap.parse_args()
     dispatch = {
         "create": cmd_create,
@@ -1946,6 +2691,8 @@ def main() -> int:
         "defer": cmd_defer,
         "render": cmd_render,
         "materialize": cmd_materialize,
+        "export-specs": cmd_export_specs,
+        "bundle": cmd_bundle,
     }
     return dispatch[args.cmd](args)
 

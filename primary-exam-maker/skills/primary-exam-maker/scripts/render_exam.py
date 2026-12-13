@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import re
 import shlex
@@ -81,8 +82,12 @@ def _format_options(opts: list[str]) -> list[str]:
     return [str(o) for o in opts]
 
 
-def build_student_md(data: dict) -> str:
+def build_student_md(data: dict, *, day_banner: str | None = None) -> str:
     lines: list[str] = [f"# {data['title']}", ""]
+    banner = day_banner if day_banner is not None else data.get("plan_banner")
+    if banner:
+        lines.append(f'<div class="plan-day-banner">{html.escape(str(banner))}</div>')
+        lines.append("")
     total = data.get("total_points")
     score_span = f"<span>得分：____ / {total}</span>" if total else ""
     lines.append(
@@ -162,7 +167,7 @@ def build_student_md(data: dict) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_answer_md(data: dict) -> str:
+def build_answer_md(data: dict, *, compact: bool = False) -> str:
     subj = data["subject"]
     subj_name = SUBJECT_NAMES.get(subj, subj)
     scope = data["scope"]
@@ -218,6 +223,10 @@ def build_answer_md(data: dict) -> str:
     lines.append("## 答案、评分细则与讲评提示")
     lines.append("")
 
+    if compact:
+        lines.append('<div class="ans-compact" markdown="1">')
+        lines.append("")
+
     q_idx = 0
     for si, sec in enumerate(data["sections"]):
         cn_no = CN_NUMS[si] if si < len(CN_NUMS) else str(si + 1)
@@ -229,28 +238,57 @@ def build_answer_md(data: dict) -> str:
             kps = "、".join(it.get("knowledge_points") or ["待归类"])
             pts = it.get("points", 0)
             pts_str = f"{pts:g} 分 · " if pts else ""
-            lines.append('<div class="ans-item" markdown="1">')
-            lines.append("")
-            lines.append(f"**第 {qno} 题**（{pts_str}{it['tier']} · {it['ability']} · 知识点：`{kps}`）")
-            lines.append("")
             ans = it["answer"]
             ans_str = "、".join(str(x) for x in ans) if isinstance(ans, list) else str(ans)
-            lines.append(f"- **参考答案**：{ans_str}")
-            lines.append(f"- **评分细则**：{it['scoring_rules']}")
-            lines.append(f"- **讲评提示**：{it['hint']}")
-            if it.get("figure"):
-                fig = it["figure"]
+            if compact:
+                lines.append('<div class="ans-compact-item" markdown="1">')
                 lines.append("")
-                lines.append(_fmt_directive(f"fig_{fig['type']}", fig.get("params") or {}))
-            if it.get("rubric"):
+                rule_txt = str(it.get("scoring_rules") or "").strip()
+                hint_txt = str(it.get("hint") or "").strip()
+                notes = "；".join(p for p in (rule_txt, hint_txt) if p)
+                note_suffix = f" — {notes}" if notes else ""
+                lines.append(f"**第 {qno} 题**（{pts_str}`{kps}`）：**{ans_str}**{note_suffix}")
+                if it.get("figure"):
+                    fig = it["figure"]
+                    lines.append("")
+                    lines.append(_fmt_directive(f"fig_{fig['type']}", fig.get("params") or {}))
+                if it.get("rubric"):
+                    rub_str = "；".join(f"{r['criterion']}({r['points']}分)" for r in it["rubric"])
+                    lines.append("")
+                    lines.append(f"- 评分要点：{rub_str}")
                 lines.append("")
-                lines.append("| 评分维度 | 分值 | 要求 |")
-                lines.append("|---|---|---|")
-                for r in it["rubric"]:
-                    lines.append(f"| {r['criterion']} | {r['points']} | {r.get('detail', '')} |")
-            lines.append("")
-            lines.append("</div>")
-            lines.append("")
+                lines.append("</div>")
+                lines.append("")
+            else:
+                lines.append('<div class="ans-item" markdown="1">')
+                lines.append("")
+                lines.append(f"**第 {qno} 题**（{pts_str}{it['tier']} · {it['ability']} · 知识点：`{kps}`）")
+                lines.append("")
+                lines.append(f"- **参考答案**：{ans_str}")
+                lines.append(f"- **评分细则**：{it['scoring_rules']}")
+                lines.append(f"- **讲评提示**：{it['hint']}")
+                if it.get("figure"):
+                    fig = it["figure"]
+                    lines.append("")
+                    lines.append(_fmt_directive(f"fig_{fig['type']}", fig.get("params") or {}))
+                if it.get("rubric"):
+                    lines.append("")
+                    lines.append("| 评分维度 | 分值 | 要求 |")
+                    lines.append("|---|---|---|")
+                    for r in it["rubric"]:
+                        lines.append(f"| {r['criterion']} | {r['points']} | {r.get('detail', '')} |")
+                lines.append("")
+                lines.append("</div>")
+                lines.append("")
+
+    if compact:
+        lines.append("</div>")
+        lines.append("")
+        lines.append('<div class="compact-grading">')
+        lines.append(f"完成核对：对 ____ / {len(flat_items)} 题 ｜ 用时：____ 分钟 ｜ 复核：□全对过关 □错题已讲 □待重做")
+        lines.append("</div>")
+        lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
 
     lines.append('<div class="pagebreak"></div>')
     lines.append("")
@@ -324,6 +362,7 @@ def render_exam(
     flat: bool = False,
     overwrite: bool = False,
     skip_verify: bool = False,
+    compact: bool = False,
     chrome: str | None = None,
 ) -> dict[str, Path | None]:
     try:
@@ -361,7 +400,7 @@ def render_exam(
         shutil.copy2(exam_json, archived_json)
 
     student_text = build_student_md(data)
-    answer_text = build_answer_md(data)
+    answer_text = build_answer_md(data, compact=compact)
 
     student_md: Path | None = None
     answer_md: Path | None = None
@@ -402,6 +441,7 @@ def main() -> int:
     ap.add_argument("--flat", action="store_true", help="直接平铺输出到 -o 目录，不建独立子目录、不归档 exam.json")
     ap.add_argument("--overwrite", action="store_true", help="同名子目录已存在时直接覆盖，不追加 -2/-3 后缀")
     ap.add_argument("--skip-verify", action="store_true", help="跳过内置的 verify_exam.py 学科核验")
+    ap.add_argument("--compact", action="store_true", help="使用紧凑版答案与评分（适合每日练习单/复习单，不附加多页家长阅卷表）")
     ap.add_argument("--chrome", help="Chrome/Chromium/Edge 可执行文件路径")
     args = ap.parse_args()
 
@@ -416,6 +456,7 @@ def main() -> int:
             flat=args.flat,
             overwrite=args.overwrite,
             skip_verify=args.skip_verify,
+            compact=args.compact,
             chrome=args.chrome,
         )
     except (ValueError, RuntimeError) as e:

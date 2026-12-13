@@ -98,25 +98,30 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 ### 9. 复习计划、预习计划与假期双轨计划（`scripts/study_plan.py`）
 支持生成结构化、可打卡、可打印 A4 PDF 的多日学习计划（自动隔离保存在 `~/.primary-exam/children/<id>/plans/<plan_id>/`）：
 - **先确认关键参数**：**孩子 / 模式**（复习 `review`、预习 `preview` 或假期双轨 `holiday`）**/ 目标册次**（本学期或跨学期，如二上预习二下、二下预习三上）**/ 学科 / 总天数与每日时长 / 休息日**。
-- **复习计划（`--mode review`）**：自动读取该孩子的薄弱单元（`practice_log.py`）与到期/未掌握错题（`mistake_bank.py`），按「基础梳理 → 错题清零与专项突破 → 模拟自测 → 考前回归」分阶段排期：
-  `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode review --subjects math,chinese --days 7 [--to-current]`
+- **复习计划（`--mode review`）**：自动读取该孩子的薄弱单元（`practice_log.py`）与到期/未掌握错题（`mistake_bank.py`），按「基础梳理（跨科均衡配对）→ 错题清零与专项突破 → 模拟自测（标注 45–60 分钟）→ 考前回归与《考前急救锦囊》」分阶段排期：
+  `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode review --subjects math,chinese --days 14 [--to-current] --with-guide`
+- **高质量复习合订本工作流（严禁用纯口算/空白默写替代复习练习单）**：
+  1. 导出每日出题规格：`python3 "$SKILL_DIR/scripts/study_plan.py" export-specs --child <称呼> [--plan <plan_id>]`（生成 `materials/specs_index.json` 与每天的 `day_<NN>/spec.json`）。
+  2. 按 `spec.json` 由模型生成每天的 `review_sheet` / 模拟卷 JSON（**数学必含 1–2 道贴合本单元的解决问题应用题**，非口算单元严禁混入旧单元口算；**语文必含 `{{pinyin_tianzige}}` 看拼音写词语 + `passage` 微阅读短文与 2–3 小题**；清错日按 `target_mistakes` 做 1:1 同构与迁移变式；收官日配 5 分钟轻热身单）。出题后务必逐题自检答案（句序排列、竖式、拼音声调等），确保 `validate_exam.py` + `verify_exam.py` 全过。
+  3. 严格分册打包输出：`python3 "$SKILL_DIR/scripts/study_plan.py" bundle --child <称呼> [--plan <plan_id>]`，先强校验所有每日 JSON，再输出严格分离的《孩子版复习练习册》与《家长版复习答案与指导册》（日常单自动用 `--compact` 紧凑答案，不再混印 CLI 命令与冗长阅卷大表）。
 - **跨学期新知识预习（`--mode preview` + `--next-term` 或显式 `--grade/--term`）**：
   - 如孩子当前在二上、想预习二下新知识（**不改动孩子档案的当前学期进度**）：
     `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode preview --next-term --days 14 --with-guide`
   - 也可显式指定目标册次（如二下孩子提前预习三上含英语启蒙）：
     `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode preview --grade 3 --term up --subjects math,chinese,english --days 14 --with-guide`
+  - **高质量预习导学与热身工作流**：同样走 `export-specs` → 按单课/单块编写 `kind="preview_sheet"` 轻热身单（低门槛重理解，全部 `tier="基础"`：**数学**为旧知唤醒+看书例题仿练+1 道生活入门小问，非计算单元禁塞未学口算；**语文**严格限本课 `vocab_scope` 做注音/多音字辨认+词语理解+初读小问，严禁对未学新课出空白默写；**英语**为字母/语音认读+词义配对+20–40 词极简微对话，不考盲拼）→ `bundle` 分册输出《预习导学与热身册（孩子版）》（内嵌每日《预习导学单》）与《预习指导与参考答案（家长版）》。
 - **假期双轨计划（`--mode holiday`，一份计划无缝衔接「本学期巩固复习 + 下一学期新知预习」）**：
   - `python3 "$SKILL_DIR/scripts/study_plan.py" create --child <称呼> --mode holiday --review-days 7 --preview-days 7 [--preview-grade 3 --preview-term up --preview-subjects math,chinese,english] --with-guide`
-  - 在 `plan.json` 中生成 `stages`（复习与预习两段独立边界），每日标记 `stage: "review" | "preview"`，`--with-guide` 仅渲染预习日导学单，且**绝不修改**孩子档案中的 `current_unit`。
-- **每日练习物化与双向打卡联动**：
-  - 批量物化每日材料：`python3 "$SKILL_DIR/scripts/study_plan.py" materialize --child <称呼> [--days 1-3] [--md-only]`，自动调用口算/听写/每日练习脚本与 `render_exam.py` 输出到 `plans/<plan_id>/materials/day_<NN>/`，并汇总 `manual_tasks`。
+  - 在 `plan.json` 中生成 `stages`（复习与预习两段独立边界），每日标记 `stage: "review" | "preview"`，**绝不修改**孩子档案中的 `current_unit`。配合 `export-specs` + `bundle` 时，前半段自动按 `review_sheet` 并嵌《复习导学卡》，后半段自动按 `preview_sheet` 并嵌《预习导学单》，输出《假期双轨学习册（孩子版）》与《假期双轨指导与答案册（家长版）》。
+- **每日练习快速物化与双向打卡联动**：
+  - 轻量口算快速物化（仅适合复习/预习中的纯计算单元补充）：`python3 "$SKILL_DIR/scripts/study_plan.py" materialize --child <称呼> [--days 1-3] [--md-only]`。复习数学单元启用 `--strict-unit`；预习阶段自动拦截非计算数学单元（禁止降级成整册超纲口算）及未学语文/英语空白听写，明确转入 `manual_tasks` 走 `export-specs` 链路。
   - 双向记分打卡：`study_plan.py checkin --day 1 --subject math --score 9 --total 10` 会同步写入 `practice_log.json`；反之 `practice_log.py record --plan <plan_id> --plan-day 1` 会自动回写计划 `activities` 并打卡 `done`。
-- **日常操作**：`study_plan.py show --child <称呼> --today` 查看当日任务；`study_plan.py defer --child <称呼> --shift 1 --rerender` 顺延；`study_plan.py render --child <称呼> --guide [--days 1-5]` 重渲导学单。
+- **日常操作**：`study_plan.py show --child <称呼> --today` 查看当日任务；`study_plan.py defer --child <称呼> --shift 1 --rerender` 顺延；`study_plan.py render --child <称呼> --guide [--days 1-5]` 重渲《复习导学卡》/《预习导学单》。
 
 ## 关键约束
 - 个人数据与产物统一按孩子隔离存放在 `~/.primary-exam/children/<id>/`（**绝不写入插件仓库**）：
   - `exams/<exam_id>/`：每次出卷独立子目录（`exam.json` + `<exam_id>_试卷.pdf` + `<exam_id>_答案与评分.pdf`，听写音频同放此处）
-  - `plans/<plan_id>/`：每次学习计划独立子目录（`plan.json` + `<plan_id>_学习计划.pdf`，预习计划含 `<plan_id>_预习导学单.pdf`）
+  - `plans/<plan_id>/`：每次学习计划独立子目录（`plan.json` + `<plan_id>_学习计划.pdf`，导学卡/单，以及按模式严格分离的孩子版与家长版合订本 PDF：`复习练习册/复习答案与指导册`、`预习导学与热身册/预习指导与参考答案`、`假期双轨学习册/假期双轨指导与答案册`）
   - `reports/`：错题本 PDF 与学习进度报告 PDF
   - `practice_log.json`、`mistakes.json`：学情与错题持久化记录
 - 所有几何/钟表/统计图必须通过 `figure` 字段或 `{{fig_...}}` 指令由代码生成，禁止手写不准确的描述替代配图。

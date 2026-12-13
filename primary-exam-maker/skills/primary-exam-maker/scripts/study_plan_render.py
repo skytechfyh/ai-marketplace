@@ -65,7 +65,7 @@ def _render_unit_summaries_table(unit_summaries: list[dict]) -> list[str]:
     return lines
 
 
-def render_plan_markdown(plan: dict) -> str:
+def render_plan_markdown(plan: dict, *, dev_hints: bool = False) -> str:
     child = plan["child"]
     target = plan["target"]
     cur = plan["current_at_creation"]
@@ -127,6 +127,7 @@ def render_plan_markdown(plan: dict) -> str:
     if mode == "review":
         lines.extend(["## 一、学情诊断与复习策略", ""])
         lines.extend(_render_diagnostics_block(plan.get("diagnostics", {})))
+        lines.extend(_render_unit_summaries_table(plan.get("unit_summaries") or []))
         lines.append("")
     elif mode == "holiday":
         lines.extend(["## 一、假期双轨诊断与衔接策略", ""])
@@ -146,8 +147,10 @@ def render_plan_markdown(plan: dict) -> str:
                 "仅做认读、算理理解与兴趣热身（**绝不修改孩子档案的当前进度**）。"
             )
             if cur["grade"] == 2 and pre_stage["grade"] == 3 and "english" in pre_stage.get("subjects", []):
+                cli_hint = "（配套音频命令：<code>generate_dictation.py --audio</code>）" if dev_hints else ""
                 lines.append(
-                    "- **三上英语启蒙提示**：译林版英语从三年级上册零基础起步，建议配合课本录音与 `generate_dictation.py --audio` 先磨耳朵、学字母。"
+                    "- **三上英语启蒙提示**：译林版英语从三年级上册零基础起步，建议配合课本点读或听读音频先磨耳朵、学字母，不急于默写。"
+                    + cli_hint
                 )
         lines.extend(_render_unit_summaries_table(plan.get("unit_summaries") or []))
         lines.append("")
@@ -160,7 +163,11 @@ def render_plan_markdown(plan: dict) -> str:
                 "预习原则：**重看书、重算理、重认读，不硬做拔高难题**。"
             )
         if cur["grade"] == 2 and target["grade"] == 3 and "english" in plan["subjects"]:
-            lines.append("- **三上英语启蒙提示**：译林版英语从三年级上册零基础起步，建议配合课本录音与 `generate_dictation.py --audio` 先磨耳朵、学字母。")
+            cli_hint = "（配套音频命令：<code>generate_dictation.py --audio</code>）" if dev_hints else ""
+            lines.append(
+                "- **三上英语启蒙提示**：译林版英语从三年级上册零基础起步，建议配合课本点读或听读音频先磨耳朵、学字母，不急于默写。"
+                + cli_hint
+            )
         lines.extend(_render_unit_summaries_table(plan.get("unit_summaries") or []))
         lines.append("")
 
@@ -197,7 +204,13 @@ def render_plan_markdown(plan: dict) -> str:
         ])
         for t in d["tasks"]:
             p_tag = f"（{t['page_span']}）" if t.get("page_span") else ""
-            m_tag = f"[{t['minutes']}分钟] " if t.get("minutes") else ""
+            rec_mins = t.get("recommended_minutes")
+            if rec_mins and rec_mins > (t.get("minutes") or 0):
+                m_tag = f"[{t['minutes']}分钟｜建议预留 {rec_mins} 分钟] "
+            elif t.get("minutes"):
+                m_tag = f"[{t['minutes']}分钟] "
+            else:
+                m_tag = ""
             lines.append(f"<p><strong>{escape(m_tag + t['title'] + p_tag)}</strong></p>")
             if t.get("steps"):
                 lines.append("<ul>")
@@ -207,7 +220,7 @@ def render_plan_markdown(plan: dict) -> str:
             detail = t.get("detail") or {}
             if detail.get("prereqs"):
                 lines.append(f"<p><small>前置旧知：{'；'.join(escape(x) for x in detail['prereqs'][:4])}</small></p>")
-            if t.get("companion_cmd"):
+            if dev_hints and t.get("companion_cmd"):
                 lines.append(f"<p><small>配套出题：<code>{escape(t['companion_cmd'])}</code></small></p>")
         if d.get("materials"):
             mat_names = [Path(m.get("student_pdf") or m.get("student_md") or m.get("exam_json") or "").name for m in d["materials"]]
@@ -229,6 +242,98 @@ def render_plan_markdown(plan: dict) -> str:
         lines.append("</div>")
 
     return "\n".join(lines) + "\n"
+
+
+def render_preview_guide_day_markdown(plan: dict, d: dict, *, heading_level: int = 2) -> list[str]:
+    """渲染预习计划（或假期双轨预习段）单日的《预习导学单》。"""
+    h = "#" * max(1, min(6, heading_level))
+    lines = [
+        f"{h} Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {d['phase']}（约 {d['budget_minutes']} 分钟）",
+        "",
+    ]
+
+    for t in d["tasks"]:
+        subj = t["subject"]
+        detail = t.get("detail") or {}
+        lines.append("<div class='guide-card'>")
+        p_tag = f"（教材 {t['page_span']}）" if t.get("page_span") else ""
+        lines.append(f"<h3>{escape(t['title'] + p_tag)}</h3>")
+
+        if t["kind"] in ("preview_recap", "preview_showcase", "preview_consolidate") or subj == "general":
+            lines.append("<ul>")
+            for st in t.get("steps", []):
+                lines.append(f"<li>☐ {escape(st)}</li>")
+            lines.append("</ul>")
+            lines.append("\n{{workspace h=18 label=\"今日复盘记录 / 我的收获：\"}}\n")
+            lines.append("</div>")
+            continue
+
+        if subj == "chinese":
+            lines.append(
+                "<p>☐ 朗读课文第 1 遍 &nbsp;&nbsp; ☐ 朗读课文第 2 遍（读准字音） &nbsp;&nbsp; "
+                "☐ 标出自然段序号 &nbsp;&nbsp; ☐ 圈出识字表生字并对照课文注音认读</p>"
+            )
+            kps = detail.get("kps") or []
+            if kps:
+                kp_txt = "、".join(escape(k["name"]) for k in kps[:3] if k.get("name"))
+                if kp_txt:
+                    lines.append(f"<p><small><strong>本课初读重点</strong>：{kp_txt}</small></p>")
+            lit = detail.get("literacy") or []
+            poly = set(detail.get("polyphones") or [])
+            if lit:
+                annotated = [f"{ch}(多音字)" if ch in poly else ch for ch in lit]
+                lines.append(
+                    f"<p><strong>识字表认读（{len(lit)} 字）</strong>：<span class='char-list'>{' '.join(escape(x) for x in annotated)}</span>"
+                    " <small>（对照课文对应页码注音指读 2 遍，不要求默写）</small></p>"
+                )
+            wrt = detail.get("writing") or []
+            if wrt:
+                lines.append(f"<p><strong>写字表描红与临写（{len(wrt)} 字，先描红再空写 1 遍）</strong>：</p>")
+                for grp in _chunk_chars(wrt, 6):
+                    spaced = _sanitize_attr(" ".join(grp))
+                    n_boxes = len(grp) * 2
+                    lines.append(f"\n{{{{tianzige n={n_boxes} chars=\"{spaced}\"}}}}\n")
+            wds = detail.get("words") or []
+            if wds:
+                lines.append(f"<p><strong>词语表认读（{len(wds)} 词）</strong>：{'、'.join(escape(w) for w in wds)}</p>")
+            lines.append("\n{{workspace h=16 label=\"预习小问题 / 我喜欢的句子：\"}}\n")
+
+        elif subj == "math":
+            prereqs = detail.get("prereqs") or []
+            if prereqs:
+                lines.append("<p><strong>前置旧知唤醒</strong>：</p><ul>")
+                for pr in prereqs[:4]:
+                    lines.append(f"<li>☐ {escape(pr)}</li>")
+                lines.append("</ul>")
+            kps = detail.get("kps") or []
+            if kps:
+                lines.append("<p><strong>本课新知看书重点</strong>：</p><ul>")
+                for kp in kps:
+                    lines.append(f"<li>☐ {escape(kp['name'])}（目标：{escape(kp.get('level', ''))}）</li>")
+                lines.append("</ul>")
+            err_types = detail.get("error_types") or []
+            if err_types:
+                lines.append(f"<p><small><strong>看书特别留意</strong>：{'；'.join(escape(e) for e in err_types[:3])}</small></p>")
+            lines.append("<p><strong>看书自评</strong>：☐ 看懂例题思路 &nbsp;&nbsp; ☐ 能用自己的话讲给家长听 &nbsp;&nbsp; ☐ 试做例题后基础练习 &nbsp;&nbsp; ☐ 有疑问待问</p>")
+            lines.append("\n{{workspace h=24 label=\"试一试 / 算理或疑问记录：\"}}\n")
+
+        elif subj == "english":
+            if detail.get("big_question"):
+                lines.append(f"<p><strong>Big Question</strong>：{escape(detail['big_question'])}</p>")
+            if detail.get("focus"):
+                lines.append(f"<p><strong>Letters / Sounds in focus</strong>：{escape(detail['focus'])}</p>")
+            words = detail.get("words") or []
+            if words:
+                lines.append(f"<p><strong>核心词汇认读（{len(words)} 个）</strong>：</p><div class='word-grid'>")
+                for w in words:
+                    star = "★" if w.get("core") else ""
+                    lines.append(f"<span>☐ <strong>{escape(w['en'])}</strong>{star} {escape(w.get('zh', ''))}</span>")
+                lines.append("</div>")
+            lines.append("<p><strong>四线三格规范描摹与听读打卡</strong>（☐ 听读 2 遍 &nbsp;&nbsp; ☐ 跟读对话并和家长问答 1 句）：</p>")
+            lines.append("\n{{fourline rows=2}}\n")
+
+        lines.append("</div>")
+    return lines
 
 
 def render_preview_guide_markdown(plan: dict, day_filter: set[int] | None = None) -> str:
@@ -266,79 +371,363 @@ def render_preview_guide_markdown(plan: dict, day_filter: set[int] | None = None
     for d_idx, d in enumerate(selected_days):
         if d_idx > 0:
             lines.append("<div class='pagebreak'></div>\n")
-        lines.append(f"## Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {d['phase']}（约 {d['budget_minutes']} 分钟）")
-        lines.append("")
-
-        for t in d["tasks"]:
-            subj = t["subject"]
-            detail = t.get("detail") or {}
-            lines.append("<div class='guide-card'>")
-            p_tag = f"（教材 {t['page_span']}）" if t.get("page_span") else ""
-            lines.append(f"<h3>{escape(t['title'] + p_tag)}</h3>")
-
-            if t["kind"] in ("preview_recap", "preview_showcase", "preview_consolidate") or subj == "general":
-                lines.append("<ul>")
-                for st in t.get("steps", []):
-                    lines.append(f"<li>☐ {escape(st)}</li>")
-                lines.append("</ul>")
-                lines.append("\n{{workspace h=18 label=\"今日复盘记录 / 我的收获：\"}}\n")
-                lines.append("</div>")
-                continue
-
-            if subj == "chinese":
-                lines.append("<p>☐ 朗读课文第 1 遍 &nbsp;&nbsp; ☐ 朗读课文第 2 遍（读准字音） &nbsp;&nbsp; ☐ 标出自然段序号</p>")
-                lit = detail.get("literacy") or []
-                poly = set(detail.get("polyphones") or [])
-                if lit:
-                    annotated = [f"{ch}(多音字)" if ch in poly else ch for ch in lit]
-                    lines.append(f"<p><strong>识字表认读（{len(lit)} 字）</strong>：<span class='char-list'>{' '.join(escape(x) for x in annotated)}</span></p>")
-                wrt = detail.get("writing") or []
-                if wrt:
-                    lines.append(f"<p><strong>写字表描红与临写（{len(wrt)} 字，先描红再空写 1 遍）</strong>：</p>")
-                    for grp in _chunk_chars(wrt, 6):
-                        spaced = _sanitize_attr(" ".join(grp))
-                        n_boxes = len(grp) * 2
-                        lines.append(f"\n{{{{tianzige n={n_boxes} chars=\"{spaced}\"}}}}\n")
-                wds = detail.get("words") or []
-                if wds:
-                    lines.append(f"<p><strong>词语表认读（{len(wds)} 词）</strong>：{'、'.join(escape(w) for w in wds)}</p>")
-                lines.append("\n{{workspace h=16 label=\"预习小问题 / 我喜欢的句子：\"}}\n")
-
-            elif subj == "math":
-                prereqs = detail.get("prereqs") or []
-                if prereqs:
-                    lines.append("<p><strong>前置旧知唤醒</strong>：</p><ul>")
-                    for pr in prereqs[:4]:
-                        lines.append(f"<li>☐ {escape(pr)}</li>")
-                    lines.append("</ul>")
-                kps = detail.get("kps") or []
-                if kps:
-                    lines.append("<p><strong>本课新知看书重点</strong>：</p><ul>")
-                    for kp in kps:
-                        lines.append(f"<li>☐ {escape(kp['name'])}（目标：{escape(kp.get('level', ''))}）</li>")
-                    lines.append("</ul>")
-                lines.append("<p><strong>看书自评</strong>：☐ 看懂例题思路 &nbsp;&nbsp; ☐ 能用自己的话讲给家长听 &nbsp;&nbsp; ☐ 试做例题后基础练习 &nbsp;&nbsp; ☐ 有疑问待问</p>")
-                lines.append("\n{{workspace h=24 label=\"试一试 / 算理或疑问记录：\"}}\n")
-
-            elif subj == "english":
-                if detail.get("big_question"):
-                    lines.append(f"<p><strong>Big Question</strong>：{escape(detail['big_question'])}</p>")
-                if detail.get("focus"):
-                    lines.append(f"<p><strong>Letters / Sounds in focus</strong>：{escape(detail['focus'])}</p>")
-                words = detail.get("words") or []
-                if words:
-                    lines.append(f"<p><strong>核心词汇认读（{len(words)} 个）</strong>：</p><div class='word-grid'>")
-                    for w in words:
-                        star = "★" if w.get("core") else ""
-                        lines.append(f"<span>☐ <strong>{escape(w['en'])}</strong>{star} {escape(w.get('zh', ''))}</span>")
-                    lines.append("</div>")
-                lines.append("<p><strong>四线三格规范描摹与听读打卡</strong>（☐ 听读 2 遍 &nbsp;&nbsp; ☐ 开口对话 1 次）：</p>")
-                lines.append("\n{{fourline rows=2}}\n")
-
-            lines.append("</div>")
+        lines.extend(render_preview_guide_day_markdown(plan, d, heading_level=2))
         lines.append("")
 
     return "\n".join(lines) + "\n"
+
+
+def render_review_guide_day_markdown(plan: dict, d: dict, *, heading_level: int = 2) -> list[str]:
+    """渲染复习计划单日的《复习导学卡》（含教材重点、易错提醒与考前急救锦囊）。"""
+    h = "#" * max(1, min(6, heading_level))
+    lines = [
+        f"{h} Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {d['phase']}（约 {d['budget_minutes']} 分钟）",
+        "",
+    ]
+    for t in d.get("tasks") or []:
+        subj = t.get("subject", "general")
+        kind = t.get("kind", "")
+        detail = t.get("detail") or {}
+        p_tag = f"（教材 {t['page_span']}）" if t.get("page_span") else ""
+        lines.append("<div class='review-guide-card'>")
+        lines.append(f"<h3>{escape(t['title'] + p_tag)}</h3>")
+
+        if kind == "final_recap":
+            lines.append("<p><strong>《考前急救锦囊》 · 高频失分点最后排查：</strong></p><ul>")
+            for st in t.get("steps") or []:
+                lines.append(f"<li>☐ {escape(st)}</li>")
+            lines.append("</ul>")
+            pitfalls = detail.get("pitfalls") or []
+            if pitfalls:
+                lines.append("<div class='mistake-alert'><strong>考场自检口诀</strong>：")
+                lines.append("<ul>")
+                for pf in pitfalls:
+                    lines.append(f"<li>{escape(pf)}</li>")
+                lines.append("</ul></div>")
+            lines.append("\n{{workspace h=18 label=\"我的考前易错备忘 / 需要再看一眼的题：\"}}\n")
+            lines.append("</div>")
+            continue
+
+        if kind == "mistake_clear":
+            lines.append("<p><strong>三步清错法</strong>：☐ 1. 遮住原答案重做 &nbsp; ☐ 2. 口述错因与关键条件 &nbsp; ☐ 3. 完成同构与迁移变式</p>")
+            m_list = detail.get("mistakes") or []
+            if m_list:
+                lines.append("<div class='mistake-alert'><strong>今日重点攻克错题</strong>：<ul>")
+                for m in m_list:
+                    mid = m.get("id", "")
+                    etype = m.get("error_type") or "待归因"
+                    unit_tag = f"第{m['unit']}单元" if m.get("unit") is not None else "综合"
+                    stem_txt = m.get("stem") or ""
+                    lines.append(f"<li><code>{escape(mid)}</code>（{escape(unit_tag)} · {escape(etype)}）：{escape(stem_txt)}</li>")
+                lines.append("</ul></div>")
+            elif t.get("steps"):
+                lines.append("<ul>")
+                for st in t["steps"]:
+                    lines.append(f"<li>☐ {escape(st)}</li>")
+                lines.append("</ul>")
+            lines.append("\n{{workspace h=18 label=\"错因口述要点 / 自编一道防错提示：\"}}\n")
+            lines.append("</div>")
+            continue
+
+        if kind == "mock_exam":
+            rec = t.get("recommended_minutes") or t.get("minutes") or 50
+            lines.append(f"<p><strong>全真模拟要求</strong>：建议整块留足 <strong>{rec} 分钟</strong> 独立完成（不翻书、不打断），做完后自查 5 分钟。</p>")
+            if t.get("steps"):
+                lines.append("<ul>")
+                for st in t["steps"]:
+                    lines.append(f"<li>☐ {escape(st)}</li>")
+                lines.append("</ul>")
+            lines.append("</div>")
+            continue
+
+        if subj == "math":
+            kps = detail.get("kps") or []
+            if kps:
+                lines.append("<p><strong>核心知识点回顾</strong>：</p><ul>")
+                for kp in kps:
+                    lvl = f"（{kp['level']}）" if kp.get("level") else ""
+                    lines.append(f"<li>☐ {escape(kp['name'] + lvl)}</li>")
+                lines.append("</ul>")
+            lines.append("<p><strong>做题顺序</strong>：☐ 回顾课本例题算理 &nbsp; ☐ 完成今日练习单（基础计算 + 解决问题） &nbsp; ☐ 讲清楚解题思路</p>")
+        elif subj == "chinese":
+            cf = detail.get("chinese_focus") or {}
+            if cf.get("writing"):
+                lines.append(f"<p><strong>会写字过关（{len(cf['writing'])} 字）</strong>：<span class='char-list'>{' '.join(escape(x) for x in cf['writing'])}</span></p>")
+            if cf.get("words"):
+                lines.append(f"<p><strong>高频词语（{len(cf['words'])} 词）</strong>：{'、'.join(escape(x) for x in cf['words'])}</p>")
+            if cf.get("polyphones"):
+                lines.append(f"<p><strong>易错多音字</strong>：{'、'.join(escape(x) for x in cf['polyphones'])}</p>")
+            if cf.get("literacy"):
+                lines.append(f"<p><strong>识字认读（{len(cf['literacy'])} 字）</strong>：{' '.join(escape(x) for x in cf['literacy'][:24])}</p>")
+            lines.append("<p><strong>复习任务</strong>：☐ 朗读/背诵重点段 &nbsp; ☐ 完成今日《看拼音写词语 + 微阅读》练习单</p>")
+        elif subj == "english":
+            ef = detail.get("english_focus") or {}
+            if ef.get("focus"):
+                lines.append(f"<p><strong>Letters / Sounds</strong>：{escape(ef['focus'])}</p>")
+            words = ef.get("words") or []
+            if words:
+                lines.append(f"<p><strong>核心词汇（{len(words)} 词）</strong>：</p><div class='word-grid'>")
+                for w in words:
+                    lines.append(f"<span>☐ <strong>{escape(w['en'])}</strong> {escape(w.get('zh', ''))}</span>")
+                lines.append("</div>")
+            if t.get("steps"):
+                lines.append("<ul>")
+                for st in t["steps"]:
+                    lines.append(f"<li>☐ {escape(st)}</li>")
+                lines.append("</ul>")
+        else:
+            if t.get("steps"):
+                lines.append("<ul>")
+                for st in t["steps"]:
+                    lines.append(f"<li>☐ {escape(st)}</li>")
+                lines.append("</ul>")
+
+        m_list = detail.get("mistakes") or []
+        if m_list:
+            lines.append(f"<div class='mistake-alert'><strong>本单元待清错题（{len(m_list)} 道）</strong>：<ul>")
+            for m in m_list:
+                lines.append(f"<li><code>{escape(m.get('id', ''))}</code>（{escape(m.get('error_type') or '待归因')}）：{escape(m.get('stem') or '')}</li>")
+            lines.append("</ul></div>")
+        lines.append("</div>")
+
+    return lines
+
+
+def render_review_guide_markdown(plan: dict, day_filter: set[int] | None = None) -> str:
+    """渲染《复习导学卡》（支持 review 模式或 holiday 模式的复习阶段）。"""
+    if plan["mode"] not in ("review", "holiday"):
+        sys.exit("错误：只有 `review`（复习计划）或 `holiday`（假期双轨计划）才能生成复习导学卡。")
+    child = plan["child"]
+    target = plan["target"]
+    if plan["mode"] == "holiday":
+        rev_stage = next((s for s in plan.get("stages") or [] if s.get("stage") == "review"), None)
+        rev_grade = rev_stage["grade"] if rev_stage else target["grade"]
+        rev_term = rev_stage["term"] if rev_stage else target["term"]
+        selected_days = [
+            d for d in plan["days"]
+            if not d.get("is_rest")
+            and d.get("stage") == "review"
+            and (day_filter is None or d["day_no"] in day_filter)
+        ]
+    else:
+        rev_grade = target["grade"]
+        rev_term = target["term"]
+        selected_days = [
+            d for d in plan["days"]
+            if not d.get("is_rest") and (day_filter is None or d["day_no"] in day_filter)
+        ]
+
+    if not selected_days:
+        sys.exit("错误：指定的天数范围内没有可生成的复习学习日。")
+
+    lines = [
+        f"# {child['nickname']} · {_term_label(rev_grade, rev_term)}复习导学卡",
+        "",
+        f"> 对应计划：`{plan['plan_id']}` ｜ 使用方式：每天先看 2 分钟导学重点与错题提醒，再独立完成当日练习单。",
+        "",
+    ]
+    for d_idx, d in enumerate(selected_days):
+        if d_idx > 0:
+            lines.append("<div class='pagebreak'></div>\n")
+        lines.extend(render_review_guide_day_markdown(plan, d, heading_level=2))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _shift_markdown_headings(md_text: str, shift: int = 1) -> str:
+    """将文本中的 Markdown 标题层级整体下移，避免嵌入合订本时顶层标题冲突。"""
+    out = []
+    for ln in md_text.splitlines():
+        if ln.startswith("#"):
+            hashes = len(ln) - len(ln.lstrip("#"))
+            if 1 <= hashes <= 6 and (len(ln) == hashes or ln[hashes] == " "):
+                new_h = "#" * min(6, hashes + shift)
+                out.append(new_h + ln[hashes:])
+                continue
+        out.append(ln)
+    return "\n".join(out).rstrip() + "\n"
+
+
+def render_bundle_markdowns(
+    plan: dict,
+    day_worksheets: list[dict],
+    *,
+    include_guide: bool = True,
+) -> tuple[str, str]:
+    """生成严格分离的孩子版学习册与家长版答案与指导册 Markdown（兼容 review / preview / holiday）。
+
+    day_worksheets: [{"day": day_dict, "worksheets": [{"title": str, "subject_cn": str, "minutes": int, "data": exam_dict}]}]
+    """
+    import render_exam  # noqa: E402
+
+    child = plan["child"]
+    target = plan["target"]
+    cur = plan.get("current_at_creation") or target
+    sched = plan["schedule"]
+    mode = plan.get("mode", "review")
+    stages = plan.get("stages") or []
+    term_txt = _term_label(target["grade"], target["term"])
+    subj_names = "、".join(SUBJECT_CN.get(s, s) for s in plan["subjects"])
+
+    if mode == "preview":
+        s_title = f"{child['nickname']} · {term_txt}预习导学与热身册（孩子版）"
+        p_title = f"{child['nickname']} · {term_txt}预习指导与参考答案（家长版）"
+        s_usage = "每天先对照导学单看教材并勾框认读，再完成 5–10 分钟轻热身（重理解、不追求默写满分或拔高难题），不会的地方标在疑问框里。"
+        p_usage = "每日热身单均配紧凑答案与看书引导话术，帮家长 3 分钟定位重点、陪孩子用口头复述检验预习理解度。"
+        p_sec1_heading = "## 一、预习定位与单元页码总览"
+    elif mode == "holiday":
+        s_title = f"{child['nickname']} · {term_txt}假期双轨学习册（孩子版）"
+        p_title = f"{child['nickname']} · {term_txt}假期双轨指导与答案册（家长版）"
+        s_usage = "前半段先巩固复习已学知识与薄弱点，后半段按预习导学单看新教材、做轻热身；每天做完后请家长核对《家长版指导与答案册》。"
+        p_usage = "前半段聚焦复习清错与模考讲评，后半段提供预习轻热身参考答案与导学指引；日常练习单均采用紧凑排版方便快速核对。"
+        p_sec1_heading = "## 一、假期双轨诊断与单元页码总览"
+    else:
+        s_title = f"{child['nickname']} · {term_txt}复习练习册（孩子版）"
+        p_title = f"{child['nickname']} · {term_txt}复习答案与指导册（家长版）"
+        s_usage = "每天先用 2 分钟阅读导学重点，再独立完成当日练习单；做完后请家长核对《家长版答案与指导册》。"
+        p_usage = "日常练习单与清错单提供紧凑答案与讲评要点，帮家长 3 分钟快速核对；全真模拟卷附完整评分细则与家长阅卷表。"
+        p_sec1_heading = "## 一、学情诊断与单元页码定位"
+
+    # 1. 孩子版学习册（严禁出现任何参考答案、评分细则、CLI 命令）
+    s_lines = [
+        f"# {s_title}",
+        "",
+        "<div class='plan-meta-box'>",
+        f"<strong>孩子</strong>：{escape(child['nickname'])} ｜ <strong>范围</strong>：{escape(term_txt)}（{escape(subj_names)}）<br>",
+        f"<strong>周期</strong>：{sched['start_date']} ～ {sched['end_date']} ｜ "
+        f"<strong>对应计划</strong>：<code>{escape(plan['plan_id'])}</code><br>",
+        f"<strong>使用说明</strong>：{s_usage}",
+        "</div>",
+        "",
+        "## 练习日程目录",
+        "",
+        "<table class='bundle-summary-table'>",
+        "<thead><tr><th>天数</th><th>日期</th><th>阶段主题</th><th>包含练习单</th><th>建议用时</th><th>完成打卡</th></tr></thead>",
+        "<tbody>",
+    ]
+    for entry in day_worksheets:
+        d = entry["day"]
+        ws_titles = "；".join(escape(ws["title"]) for ws in entry.get("worksheets") or []) or "导学/自主复盘"
+        mins_sum = sum(int(ws.get("minutes") or 0) for ws in entry.get("worksheets") or []) or d.get("budget_minutes", 0)
+        st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
+        s_lines.append(
+            f"<tr><td>Day {d['day_no']}</td><td>{d['date'][5:]} {d['weekday']}</td>"
+            f"<td>{escape(st_prefix + d['phase'])}</td><td>{ws_titles}</td><td>约 {mins_sum} 分钟</td><td>☐</td></tr>"
+        )
+    s_lines.extend(["</tbody></table>", ""])
+
+    for entry in day_worksheets:
+        d = entry["day"]
+        is_preview_day = (mode == "preview") or (d.get("stage") == "preview")
+        st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
+        if include_guide and not d.get("is_rest"):
+            s_lines.append("<div class='pagebreak'></div>")
+            s_lines.append("")
+            if is_preview_day:
+                s_lines.extend(render_preview_guide_day_markdown(plan, d, heading_level=2))
+            else:
+                s_lines.extend(render_review_guide_day_markdown(plan, d, heading_level=2))
+            s_lines.append("")
+        for ws in entry.get("worksheets") or []:
+            s_lines.append("<div class='pagebreak'></div>")
+            s_lines.append("")
+            mins_hint = f"建议 {ws['minutes']} 分钟" if ws.get("minutes") else f"约 {d.get('budget_minutes', 20)} 分钟"
+            banner = f"Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {st_prefix}{d['phase']} ｜ {mins_hint}"
+            s_lines.append(render_exam.build_student_md(ws["data"], day_banner=banner).rstrip())
+            s_lines.append("")
+
+    # 2. 家长版答案与指导册（先给汇总/定位与诊断，再按天输出紧凑/完整答案）
+    p_lines = [
+        f"# {p_title}",
+        "",
+        "<div class='plan-meta-box'>",
+        f"<strong>孩子</strong>：{escape(child['nickname'])} ｜ <strong>范围</strong>：{escape(term_txt)}（{escape(subj_names)}）<br>",
+        f"<strong>周期</strong>：{sched['start_date']} ～ {sched['end_date']} ｜ "
+        f"<strong>对应计划</strong>：<code>{escape(plan['plan_id'])}</code><br>",
+        f"<strong>家长使用指南</strong>：{p_usage}",
+        "</div>",
+        "",
+        p_sec1_heading,
+        "",
+    ]
+    if mode == "preview":
+        if plan.get("relation") == "ahead":
+            p_lines.append(
+                f"- **跨学期新知定位**：当前为 **{_term_label(cur['grade'], cur['term'])}**，"
+                f"本册面向 **{_term_label(target['grade'], target['term'])}** 新教材（已保留原学期进度不覆盖）。"
+                "预习原则：**重看书、重算理、重认读，不硬做拔高难题或未学单元盲拼听写**。"
+            )
+        else:
+            p_lines.append("- **预习原则**：先看教材例题与生字注音，再完成 5–10 分钟轻热身，以激发兴趣、带着问题进课堂为目标。")
+        if cur["grade"] == 2 and target["grade"] == 3 and "english" in plan["subjects"]:
+            p_lines.append("- **三上英语启蒙提示**：译林版英语从三年级上册零基础起步，建议配合课本点读或听读音频先磨耳朵、学字母。")
+    elif mode == "holiday":
+        rev_stage = next((s for s in stages if s.get("stage") == "review"), None)
+        pre_stage = next((s for s in stages if s.get("stage") == "preview"), None)
+        if rev_stage:
+            dr = rev_stage["day_range"]
+            p_lines.append(
+                f"- **阶段一 · 巩固复习（Day {dr[0]}–{dr[1]}）**：面向 **{_term_label(rev_stage['grade'], rev_stage['term'])}**，优先清错并巩固薄弱单元。"
+            )
+        p_lines.extend(_render_diagnostics_block(plan.get("diagnostics", {})))
+        if pre_stage:
+            dr = pre_stage["day_range"]
+            p_lines.append(
+                f"- **阶段二 · 新知预习（Day {dr[0]}–{dr[1]}）**：面向 **{_term_label(pre_stage['grade'], pre_stage['term'])}**，"
+                "重认读、算理理解与兴趣热身（**不覆盖孩子当前学期进度**）。"
+            )
+            if cur["grade"] == 2 and pre_stage["grade"] == 3 and "english" in pre_stage.get("subjects", []):
+                p_lines.append("- **三上英语启蒙提示**：译林版英语从三年级上册零基础起步，建议配合课本点读或听读音频先磨耳朵、学字母。")
+    else:
+        p_lines.extend(_render_diagnostics_block(plan.get("diagnostics", {})))
+
+    p_lines.extend(_render_unit_summaries_table(plan.get("unit_summaries") or []))
+    p_lines.extend([
+        "",
+        "## 二、每日打卡与参考指引总表",
+        "",
+        "<table class='bundle-summary-table'>",
+        "<thead><tr><th>天数</th><th>日期</th><th>阶段主题</th><th>练习内容</th><th>错题/重点提示</th><th>核对</th></tr></thead>",
+        "<tbody>",
+    ])
+    for entry in day_worksheets:
+        d = entry["day"]
+        ws_titles = "；".join(escape(ws["title"]) for ws in entry.get("worksheets") or []) or "-"
+        st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
+        focus_notes = []
+        for t in d.get("tasks") or []:
+            det = t.get("detail") or {}
+            if det.get("mistakes"):
+                focus_notes.append(f"错题{len(det['mistakes'])}道")
+            elif t.get("page_span"):
+                focus_notes.append(t["page_span"])
+        focus_str = "；".join(focus_notes[:3]) or "-"
+        p_lines.append(
+            f"<tr><td>Day {d['day_no']}</td><td>{d['date'][5:]} {d['weekday']}</td>"
+            f"<td>{escape(st_prefix + d['phase'])}</td><td>{ws_titles}</td><td>{escape(focus_str)}</td><td>☐</td></tr>"
+        )
+    p_lines.extend(["</tbody></table>", "", "## 三、每日答案与讲评要点", ""])
+
+    for entry_idx, entry in enumerate(day_worksheets):
+        d = entry["day"]
+        ws_list = entry.get("worksheets") or []
+        if not ws_list:
+            continue
+        has_full_mock = any(ws["data"].get("kind") in ("unit", "midterm", "final") for ws in ws_list)
+        if entry_idx == 0 or has_full_mock:
+            p_lines.append("<div class='pagebreak'></div>")
+            p_lines.append("")
+        st_prefix = f"[{STAGE_CN[d['stage']]}] " if d.get("stage") in STAGE_CN else ""
+        p_lines.append(f"### Day {d['day_no']} · {d['date']}（{d['weekday']}）｜ {st_prefix}{d['phase']}")
+        p_lines.append("")
+        for ws in ws_list:
+            kind = ws["data"].get("kind", "")
+            compact = kind not in ("unit", "midterm", "final")
+            ans_md = render_exam.build_answer_md(ws["data"], compact=compact)
+            p_lines.append(_shift_markdown_headings(ans_md, shift=3).rstrip())
+            p_lines.append("")
+
+    return "\n".join(s_lines).rstrip() + "\n", "\n".join(p_lines).rstrip() + "\n"
 
 
 def write_rendered_output(
