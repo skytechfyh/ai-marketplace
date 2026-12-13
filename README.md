@@ -109,17 +109,10 @@ ai-marketplace/
 
 ### Pi
 
-整仓一次装全部插件（推荐，跨设备同样一条命令）：
+整仓一次装全部插件（推荐，跨设备同样一条命令，后续也方便直接通过 `pi update` 拉取远端更新）：
 
 ```bash
 pi install git:github.com/skytechfyh/ai-marketplace@main
-```
-
-本地开发时直接引用本目录（不拷贝，改完即生效）：
-
-```bash
-cd ~/code/study_code/ai/ai-marketplace
-pi install .
 ```
 
 只装某一个插件（本地子目录，无需 package.json 也能被发现）：
@@ -132,14 +125,17 @@ pi install ./primary-exam-maker
 常用管理命令：
 
 ```bash
-pi list                    # 已配置的包
-pi remove <source>         # 卸载
-pi update --extensions     # 更新所有包（pi update 是更新 pi 本身）
-pi config                  # 勾选包内哪些 skills/extensions 生效
-pi -e ./notes-from-docs    # 临时试用一次，不写 settings
+pi list                                                   # 已配置的包
+pi remove <source>                                        # 卸载
+pi update git:github.com/skytechfyh/ai-marketplace@main   # 仅更新本仓库包
+pi update --extensions                                    # 更新全部已安装包（单独 pi update 只更新 pi 本体）
+pi config                                                 # 勾选包内哪些 skills/extensions 生效
+pi -e ./notes-from-docs                                   # 临时试用一次，不写 settings
 ```
 
-> ⚠️ 不要同时装「整仓」和「单插件子目录」：两处 identity 不同，同一个 skill 会被加载两次。
+> ⚠️ 不要同时装「整仓」「单插件子目录」或「本地目录 `.`」：两处 identity 不同，同一个 skill 会被重复加载。
+
+> ℹ️ 若已全局安装 `git:github.com/skytechfyh/ai-marketplace@main`，在 `ai-marketplace` 仓库目录下启动 `pi` 时，Pi 会自动把当前目录 `package.json` 中的 `pi.skills` 加载为 `(project)` 并覆盖全局远端版，从而出现 `[Skill warnings] ... collision`（跳过全局版）。这属于正常无害提示，方便在仓库内本地调试；切到其他任意项目目录启动 `pi` 即可消除并正常使用远端版，无需执行 `pi install .`。
 
 > Pi 侧版本靠 git ref（tag/branch）或 npm 版本控制，`plugin.json` 里的 version 对它无效；要固定版本可先创建对应的 git tag（例如 `git tag v1.5.1`），再用 `pi install git:github.com/skytechfyh/ai-marketplace@<git-tag>`（如 `@v1.5.1`）安装。
 

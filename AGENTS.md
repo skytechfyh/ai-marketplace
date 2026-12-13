@@ -36,7 +36,7 @@ Pi 侧的包身份是 git 仓库 URL，版本靠 git tag/branch 控制，不读 
 ## 安装方式
 
 - Claude Code：`/plugin marketplace add https://github.com/skytechfyh/ai-marketplace` 然后 `/plugin install <plugin-name>`（更新市场：`/plugin marketplace update fengyuhao-ai-marketplace`）
-- Pi：整仓 `pi install git:github.com/skytechfyh/ai-marketplace@main`；本地开发用 `pi install .`
+- Pi：整仓 `pi install git:github.com/skytechfyh/ai-marketplace@main`（更新用 `pi update git:github.com/skytechfyh/ai-marketplace@main` 或 `pi update --extensions`）；在仓库本目录启动 `pi` 时会自动加载当前 `package.json` 的 `(project)` skills，无需额外 `pi install .`
 - 通用 Agent Skills（Codex / Cursor / OpenCode 等）：`npx skills add https://github.com/skytechfyh/ai-marketplace`
 - Antigravity (`agy`)：`agy plugin import claude` 或 `agy plugin install ./<plugin-name>`
 - 不要同时装整仓与单个插件子目录（或在 Pi 与 `~/.agents/skills/` 重复安装），同一 skill 会被加载两次
