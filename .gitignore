@@ -8,5 +8,5 @@
 primary-exam-maker/textbooks-local/*
 !primary-exam-maker/textbooks-local/README.md
 
-# Perch 本地临时文件（截图、中间产物）
-.perch/tmp/
+# Perch 本地配置与临时文件（含本机路径，不提交）
+.perch/

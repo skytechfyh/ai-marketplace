@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -17,20 +18,27 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MAX_MD_BYTES = 32000
 MAX_SKILL_FILES = 50
 MAX_DESCRIPTION_CHARS = 1024
-PORTABILITY_RE = re.compile(r"(/Users/|source\s+~/\.zprofile)")
+PERCH_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+PLUGIN_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
+SURFACE_VALUES = {"supported", "limited", "unsupported"}
+PORTABILITY_RE = re.compile(r"(/Users/|/home/|source\s+~/\.zprofile)")
+PORTABLE_TEXT_EXTS = {".md", ".py", ".json", ".yml", ".yaml", ".sh"}
 
 
 def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _parse_frontmatter(skill_md: Path) -> dict[str, str]:
-    """Extract top-level scalar fields from SKILL.md YAML frontmatter."""
+def _parse_frontmatter(skill_md: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Extract top-level scalar fields and nested metadata keys from SKILL.md YAML frontmatter."""
     lines = skill_md.read_text(encoding="utf-8").splitlines()
     if not lines or lines[0].strip() != "---":
-        return {}
+        return {}, {}
     data: dict[str, str] = {}
+    meta: dict[str, str] = {}
     current_key: str | None = None
+    current_meta_key: str | None = None
+    in_metadata = False
     for line in lines[1:]:
         if line.strip() == "---":
             break
@@ -44,11 +52,23 @@ def _parse_frontmatter(skill_md: Path) -> dict[str, str]:
                 val.startswith("'") and val.endswith("'")
             ):
                 val = val[1:-1]
+            in_metadata = key == "metadata" and not val
+            current_meta_key = None
             data[key] = val
             current_key = key
+        elif in_metadata and line[0].isspace():
+            stripped = line.strip()
+            if ":" in stripped and (len(line) - len(line.lstrip()) <= 4):
+                mkey, mval = stripped.split(":", 1)
+                mkey = mkey.strip()
+                mval = mval.strip().strip('"').strip("'")
+                meta[mkey] = mval
+                current_meta_key = mkey
+            elif current_meta_key:
+                meta[current_meta_key] = f"{meta[current_meta_key]} {stripped}".strip()
         elif current_key and line[0].isspace():
             data[current_key] = f"{data[current_key]} {line.strip()}".strip()
-    return data
+    return data, meta
 
 
 def _cleanup_pycache(root: Path) -> None:
@@ -88,6 +108,12 @@ def check_versions(repo_root: Path) -> tuple[bool, list[str]]:
         p_name = pdata.get("name")
         if p_name != name:
             errors.append(f"{name}: plugin.json name={p_name!r} 不匹配")
+        elif not PLUGIN_NAME_RE.fullmatch(p_name) or len(p_name) > 64:
+            errors.append(f"{name}: plugin.json name={p_name!r} 不符合命名规范")
+        if pdata.get("$schema") != PERCH_SCHEMA:
+            errors.append(f"{name}: plugin.json $schema={pdata.get('$schema')!r} != {PERCH_SCHEMA!r}")
+        if not pdata.get("license") and not (repo_root / source / "LICENSE").exists():
+            errors.append(f"{name}: plugin.json 缺少 license（且插件目录无 LICENSE）")
         if m_ver != p_ver or not m_ver:
             errors.append(f"{name}: marketplace={m_ver!r} != plugin.json={p_ver!r}")
         else:
@@ -140,7 +166,7 @@ def check_skills_budgets(repo_root: Path) -> tuple[bool, list[str]]:
             if not skill_md.exists():
                 errors.append(f"{rel_skill}: 缺少 SKILL.md")
                 continue
-            fm = _parse_frontmatter(skill_md)
+            fm, meta = _parse_frontmatter(skill_md)
             if fm.get("name") != skill_dir.name:
                 errors.append(
                     f"{rel_skill}/SKILL.md: frontmatter name={fm.get('name')!r} != {skill_dir.name!r}"
@@ -152,6 +178,14 @@ def check_skills_budgets(repo_root: Path) -> tuple[bool, list[str]]:
                 errors.append(
                     f"{rel_skill}/SKILL.md: description 长度 {len(desc)} > {MAX_DESCRIPTION_CHARS}"
                 )
+            for skey in ("surface-gui", "surface-cli"):
+                sval = meta.get(skey, "")
+                if sval not in SURFACE_VALUES:
+                    errors.append(
+                        f"{rel_skill}/SKILL.md: metadata.{skey}={sval!r} 不在 {sorted(SURFACE_VALUES)}"
+                    )
+            if not meta.get("trigger-hints", "").strip():
+                errors.append(f"{rel_skill}/SKILL.md: metadata.trigger-hints 缺失或为空")
 
             files = [
                 p
@@ -193,6 +227,93 @@ def check_skills_budgets(repo_root: Path) -> tuple[bool, list[str]]:
     return len(errors) == 0, errors if errors else [f"{checked} 个 skill 全部达标"]
 
 
+def _tracked_files(repo_root: Path) -> list[Path]:
+    """List git-tracked files (excluding deleted working-tree entries), falling back to rglob."""
+    proc = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=str(repo_root),
+        capture_output=True,
+    )
+    if proc.returncode == 0 and proc.stdout:
+        out: list[Path] = []
+        for raw in proc.stdout.decode("utf-8", errors="ignore").split("\0"):
+            if not raw:
+                continue
+            p = repo_root / raw
+            if p.is_file():
+                out.append(p)
+        return out
+    return [
+        p
+        for p in sorted(repo_root.rglob("*"))
+        if p.is_file() and ".git" not in p.parts and "__pycache__" not in p.parts
+    ]
+
+
+def _has_pep604_bitor(tree: ast.AST) -> list[int]:
+    """Find line numbers using PEP 604 `X | Y` inside type annotations."""
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        annos: list[ast.expr] = []
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+            annos.extend(a.annotation for a in args if a.annotation is not None)
+            if node.args.vararg and node.args.vararg.annotation is not None:
+                annos.append(node.args.vararg.annotation)
+            if node.args.kwarg and node.args.kwarg.annotation is not None:
+                annos.append(node.args.kwarg.annotation)
+            if node.returns is not None:
+                annos.append(node.returns)
+        elif isinstance(node, ast.AnnAssign) and node.annotation is not None:
+            annos.append(node.annotation)
+        for ann in annos:
+            for sub in ast.walk(ann):
+                if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                    lines.append(getattr(sub, "lineno", node.lineno))
+    return sorted(set(lines))
+
+
+def check_repo_portability_and_python(repo_root: Path) -> tuple[bool, list[str]]:
+    """Scan all tracked text files for personal paths and validate Python 3.9 compatibility."""
+    files = _tracked_files(repo_root)
+    errors: list[str] = []
+    py_count = 0
+    text_count = 0
+    self_rel = Path("scripts/check_repo.py")
+
+    for path in files:
+        rel = path.relative_to(repo_root)
+        if path.suffix.lower() in PORTABLE_TEXT_EXTS and rel != self_rel:
+            text_count += 1
+            content = path.read_text(encoding="utf-8", errors="ignore")
+            for lineno, line in enumerate(content.splitlines(), 1):
+                if PORTABILITY_RE.search(line):
+                    errors.append(f"{rel}:{lineno}: 含个人硬编码路径/zprofile")
+
+        if path.suffix == ".py":
+            py_count += 1
+            src = path.read_text(encoding="utf-8")
+            try:
+                tree = ast.parse(src, filename=str(rel))
+            except SyntaxError as exc:
+                errors.append(f"{rel}:{exc.lineno}: 语法错误 ({exc.msg})")
+                continue
+            has_future = any(
+                isinstance(n, ast.ImportFrom)
+                and n.module == "__future__"
+                and any(alias.name == "annotations" for alias in n.names)
+                for n in tree.body
+            )
+            if not has_future:
+                bad_lines = _has_pep604_bitor(tree)
+                if bad_lines:
+                    errors.append(
+                        f"{rel}:{bad_lines[:5]}: 含 X | Y 注解但缺少 from __future__ import annotations"
+                    )
+
+    return len(errors) == 0, errors if errors else [f"{text_count} 个文本/{py_count} 个 Python 文件全通过"]
+
+
 def _run_suite(name: str, cmd: list[str], cwd: Path, verbose: bool) -> tuple[bool, str]:
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     proc = subprocess.run(
@@ -220,6 +341,7 @@ def run_all_checks(no_pdf: bool = False, verbose: bool = False) -> int:
             ("版本一致性 (marketplace.json <-> plugin.json)", check_versions),
             ("Pi 清单完整性 (package.json pi.skills)", check_pi_skills),
             ("Skill 预算与跨端路径 (<=32KB / <=50 文件 / <=1024 desc)", check_skills_budgets),
+            ("全仓可移植性与 Python 3.9 AST 校验", check_repo_portability_and_python),
         ):
             ok, msgs = fn(REPO_ROOT)
             results.append((label, ok, msgs))

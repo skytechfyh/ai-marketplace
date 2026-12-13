@@ -14,6 +14,9 @@ ai-marketplace/
 ├── package.json                        # Pi 包清单（pi.skills 指向各插件 skills/，Claude 侧不读它）
 ├── .claude-plugin/
 │   └── marketplace.json                # 私有市场索引（Claude Code 专用）
+├── .github/
+│   └── workflows/
+│       └── check-repo.yml              # GitHub Actions CI（Python 3.9/3.12 自检）
 ├── scripts/
 │   └── check_repo.py                   # 仓库统一自检脚本（版本同步/体积预算/跨端/全量测试）
 ├── notes-from-docs/                    # Plugin：学习/培训资料转 Obsidian 笔记
@@ -24,8 +27,10 @@ ai-marketplace/
 │           ├── SKILL.md                # 编排骨架：格式检测路由、全局硬规则
 │           ├── reference/              # 按格式/主题分文件的详细规则
 │           │   ├── extract-docx-pdf.md # .docx/.doc/.pdf/.html/.htm 共用主流程
+│           │   ├── extract-docx-pdf-reference.md # 参数、Schema、代码转换与超 5MB 拆分规范
 │           │   ├── extract-html.md     # html 专属提取细节（复用上面主流程）
 │           │   ├── extract-mhtml.md    # 极客时间专栏 .mhtml
+│           │   ├── extract-mhtml-checklist.md # 极客时间 12 项自检清单与输出格式
 │           │   ├── organize-course-package.md # 极客时间课程资料包目录
 │           │   ├── visualization.md    # Mermaid/HTML卡片可视化规则（共享）
 │           │   ├── verification.md     # 核查脚本用法（共享）
@@ -136,7 +141,7 @@ pi -e ./notes-from-docs    # 临时试用一次，不写 settings
 
 > ⚠️ 不要同时装「整仓」和「单插件子目录」：两处 identity 不同，同一个 skill 会被加载两次。
 
-> Pi 侧版本靠 git ref（tag/branch）或 npm 版本控制，`plugin.json` 里的 version 对它无效；要固定版本就用 git tag，例如 `pi install git:github.com/skytechfyh/ai-marketplace@v1.4.1`。
+> Pi 侧版本靠 git ref（tag/branch）或 npm 版本控制，`plugin.json` 里的 version 对它无效；要固定版本可先创建对应的 git tag（例如 `git tag v1.5.1`），再用 `pi install git:github.com/skytechfyh/ai-marketplace@<git-tag>`（如 `@v1.5.1`）安装。
 
 ### 通用 Agent Skills（Codex / Cursor / OpenCode / Windsurf 等）
 
