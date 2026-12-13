@@ -1,6 +1,6 @@
 # primary-exam-maker 需求文档
 
-> 状态：需求已确认，尚未实现。插件尚未注册到 `.claude-plugin/marketplace.json`，待 P0 骨架完成后一并注册（初始版本 0.1.0）。
+> 状态：P0–P3 核心能力已实现并注册到 `.claude-plugin/marketplace.json`（当前进度与版本号见 [PROGRESS.md](PROGRESS.md)）。本文保留原始需求基线与分期规划。
 >
 > 原始需求对照：①错题图片/文档定向专项 → F1；②按题型专项 → F2；③单元测验 → F3；④期中卷 → F4；⑤期末卷 → F5；⑥多科目、1-6 年级可扩展 → 数据按年级/学科分文件，第一版只做二、三年级。
 
