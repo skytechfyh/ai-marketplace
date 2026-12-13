@@ -15,8 +15,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-import markdown
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import directives  # noqa: E402
 
@@ -50,6 +48,13 @@ def find_chrome(override: str | None = None) -> str:
 
 
 def build_html(md_text: str) -> str:
+    try:
+        import markdown
+    except ImportError as exc:
+        raise RuntimeError(
+            "缺少 Python `markdown` 包，无法渲染 HTML/PDF；请先安装（如 `pip install markdown`），"
+            "或使用 `--md-only` 仅生成 Markdown。"
+        ) from exc
     body = markdown.markdown(
         directives.expand(md_text), extensions=["tables", "sane_lists", "md_in_html"]
     )
@@ -180,7 +185,7 @@ def main():
     if a.html_only:
         try:
             html = build_html(md_text)
-        except ValueError as e:
+        except (ValueError, RuntimeError) as e:
             sys.exit(f"错误：{a.md.name} {e}")
         out = out.with_suffix(".html")
         out.parent.mkdir(parents=True, exist_ok=True)

@@ -15,7 +15,7 @@
       "name": "primary-exam-maker",
       "description": "家庭小学（二、三年级，语文统编版/数学苏教版/英语译林版）可打印试卷、练习与学习计划生成插件：孩子档案推算年级、463 个知识点目录、结构化试卷 JSON 校验、复习计划与假期双轨/每日练习物化、跨学期预习导学单、口算卡与听写单代码生成、试卷与家长答案阅卷表严格分离、A4 黑白打印友好排版；兼容 Claude Code、Pi、Antigravity、Perch 及通用 Agent Skills 客户端",
       "source": "./primary-exam-maker",
-      "version": "0.6.1"
+      "version": "0.6.2"
     }
   ]
 }
