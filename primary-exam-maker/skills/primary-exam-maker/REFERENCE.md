@@ -128,6 +128,18 @@ python3 -I "$SKILL_DIR/scripts/plan_kp_drill.py" --subject english --grade 3 --t
 
 ## 3E. 错题定向专项（F1）与起始诊断卷流程
 
+### 拍照错题原题摘录（纯题无答案重做单）
+家长仅需把照片错题原样摘出放到新文档、不要答案/批改且不出变式时，**不走 `validate_exam.py` / `render_exam.py`**：
+1. 读图按红叉/圈画/指定题号提取原题；看不清处标 `[待核对]`，**剥离**手写答案、红笔批改、分数与姓名/班级/学校。支持按题型排除/筛选（如跳过 `算一算/口算`），若档案设了 `mistake_exclude_types` 则自动遵循，并汇报跳过题数。
+2. 复杂插图用 `scripts/crop_image.py` 裁剪（优先 Pillow 支持 EXIF 纠偏与 `--print-clean` 去灰底，无 Pillow 时自动降级 macOS `sips`）：
+   ```bash
+   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --info
+   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --box 0.1,0.2,0.5,0.45 --pad 0.01 --print-clean -o q1.png
+   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --crop q1=0.1,0.2,0.5,0.4 --crop q2=0.1,0.5,0.5,0.7 -o crops/
+   ```
+3. 整理为**纯标准 Markdown**（禁用 `{{blank}}`/`{{workspace}}`/`<div class="meta">` 及 4 空格缩进；用 `### 1.` + 顶格段落、`![原题配图](q1.png)`）；支持**原卷方框风**（`□ ○ □ ＝ □`，PDF 自动放大为 `10×7.5mm`/`6.5mm`）和**通用宽横线风**（`＿＿＿ ○ ＿＿＿ ＝ ＿＿＿`，直打可写且 PDF 自动转平滑实线），直接用 `render_pdf.py` 导出 A4 PDF（图片自动内联 data URI，>8MB 用 `file://`）。
+4. 需入库复练时，`mistake_bank.py add` 的 `--wrong-answer`/`--correct-answer` 可留空（可传 `--image`/`--qtype`）；再用 `export --redo` 按需排除题型重导。
+
 ### 错题定向（F1：文字列题 + 图片识别 + 错题库持久化）
 1. **识别**：图片/PDF/doc/MD 由 Claude 读图或读文件提取；红叉/红笔订正用来判断错题与孩子答案；辨认不清写“待确认”，不猜。
 2. **家长确认（必须）**：先输出表格让家长核对——`题干 / 孩子错答 / 正确答案 / 错因 / 知识点 ID`；确认前不出题。照片中的姓名、班级、学校不写入任何产物。
@@ -251,9 +263,9 @@ python3 "$SKILL_DIR/scripts/practice_log.py" history --child 老大 [--subject m
 按孩子隔离持久化错题，统一保存在 `~/.primary-exam/children/<id>/mistakes.json`（无论在哪个工作目录运行均写入同一位置，支持 `PRIMARY_EXAM_HOME` 覆盖）：
 
 ```bash
-# 添加单道错题（按学科 + 归一化题干去重，同题再错自动合并计数并重置为 3 天后复习）
+# 添加单道错题（--wrong-answer / --correct-answer 可留空；支持 --image 关联裁剪配图）
 python3 "$SKILL_DIR/scripts/mistake_bank.py" add --child 老大 --subject math --grade 2 --term up --unit 3 \
-  --stem "23 + 49 = ?" --wrong-answer "62" --correct-answer "72" --error-type "进位错" --kp math_g2_up_01
+  --stem "23 + 49 = ?" --wrong-answer "62" --correct-answer "72" --error-type "进位错" --kp math_g2_up_01 [--image q1.png]
 
 # 从试卷 JSON 批量入库（支持 --wrong-nos / --results / --scores，与 practice_log.py 口径一致）
 python3 "$SKILL_DIR/scripts/mistake_bank.py" add-from-exam --child 老大 --exam-json exam.json --wrong-nos "2,5"
@@ -266,8 +278,10 @@ python3 "$SKILL_DIR/scripts/mistake_bank.py" stats --child 老大
 # 记录复习结果（通过则按 3/7/14/30 天推进；第 4 次通过后标记 mastered=true）
 python3 "$SKILL_DIR/scripts/mistake_bank.py" review --child 老大 --ids m_001,m_002 --passed
 
-# 导出可打印错题本 PDF（默认 ~/.primary-exam/children/<id>/reports/<日期>_错题本.pdf，可加 --keep-md / --md-only）
+# 导出可打印错题本 / 纯题重做卷 PDF（--redo 去答案/错因/状态；支持 --type/--exclude-type/--no-default-exclude）
 python3 "$SKILL_DIR/scripts/mistake_bank.py" export --child 老大
+python3 "$SKILL_DIR/scripts/mistake_bank.py" export --child 老大 --redo [--ids m_001,m_003] [--due] [--exclude-type 算一算,口算] [--workspace-mm 24]
+# 在孩子档案中设置/清空默认排除题型：profile.py update 老大 --exclude-types "算一算,口算"（传 none 清空）
 ```
 
 ### 进度报告（`scripts/generate_progress_report.py`）

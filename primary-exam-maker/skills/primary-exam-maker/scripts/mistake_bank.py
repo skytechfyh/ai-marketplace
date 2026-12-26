@@ -64,10 +64,12 @@ def default_export_path(
     *,
     md_only: bool = False,
     subject: str | None = None,
+    redo: bool = False,
 ) -> Path:
     subj_prefix = f"{SUBJECT_LABELS.get(subject, subject)}_" if subject else ""
     ext = "md" if md_only else "pdf"
-    return exam_home() / "children" / child_id / "reports" / f"{date.today():%Y%m%d}_{subj_prefix}错题本.{ext}"
+    suffix = "错题重做卷" if redo else "错题本"
+    return exam_home() / "children" / child_id / "reports" / f"{date.today():%Y%m%d}_{subj_prefix}{suffix}.{ext}"
 
 
 def load_bank(child_id: str) -> dict:
@@ -113,6 +115,55 @@ def add_days(iso_date: str, days: int) -> str:
     return (date.fromisoformat(iso_date) + timedelta(days=days)).isoformat()
 
 
+_QTYPE_SYNONYM_GROUPS = (
+    {"口算", "算一算", "直接写出得数", "直接写得数", "计算题", "口算题"},
+    {"应用题", "解决问题", "解答题"},
+    {"填空", "填空题"},
+    {"选择", "选择题"},
+    {"判断", "判断题"},
+    {"操作", "操作题", "画图", "画图题"},
+    {"看图列式", "看图列式计算"},
+    {"看拼音写词语", "拼写", "听写", "默写"},
+)
+
+
+def _parse_type_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    out: list[str] = []
+    for part in raw.replace("，", ",").split(","):
+        tok = part.strip()
+        if tok and tok not in out:
+            out.append(tok)
+    return out
+
+
+def _expand_type_tokens(keywords: list[str]) -> set[str]:
+    tokens: set[str] = set()
+    for kw in keywords:
+        norm = re.sub(r"\s+", "", kw).lower()
+        if not norm:
+            continue
+        tokens.add(norm)
+        for grp in _QTYPE_SYNONYM_GROUPS:
+            grp_norm = {re.sub(r"\s+", "", g).lower() for g in grp}
+            if norm in grp_norm:
+                tokens.update(grp_norm)
+    return tokens
+
+
+def _matches_type_keywords(qtype: str, keywords: list[str]) -> bool:
+    if not qtype or not keywords:
+        return False
+    qt = re.sub(r"\s+", "", qtype).lower()
+    if not qt:
+        return False
+    for tok in _expand_type_tokens(keywords):
+        if tok == qt or tok in qt or qt in tok:
+            return True
+    return False
+
+
 def upsert_mistake(
     bank: dict,
     *,
@@ -127,6 +178,8 @@ def upsert_mistake(
     unit: int | None = None,
     source: str = "",
     notes: str = "",
+    image: str = "",
+    question_type: str = "",
     ref_date: str | None = None,
 ) -> tuple[dict, bool]:
     """插入或合并同题错题，返回 (record, is_new)。"""
@@ -155,6 +208,10 @@ def upsert_mistake(
                         existing_kps.append(k)
             if notes:
                 m["notes"] = notes
+            if image and image.strip():
+                m["image"] = image.strip()
+            if question_type and question_type.strip():
+                m["question_type"] = question_type.strip()
             # 再次做错则重置间隔复习阶段
             m["mastered"] = False
             m["mastered_date"] = None
@@ -184,6 +241,10 @@ def upsert_mistake(
         "mastered_date": None,
         "notes": notes.strip(),
     }
+    if image and image.strip():
+        record["image"] = image.strip()
+    if question_type and question_type.strip():
+        record["question_type"] = question_type.strip()
     bank["mistakes"].append(record)
     return record, True
 
@@ -205,6 +266,8 @@ def cmd_add(args) -> int:
         unit=args.unit,
         source=args.source or "",
         notes=args.notes or "",
+        image=args.image or "",
+        question_type=args.qtype or "",
         ref_date=args.date,
     )
     save_bank(c["id"], bank)
@@ -379,6 +442,7 @@ def record_exam_mistakes(
             term=term,
             unit=item.get("unit"),
             source=src,
+            question_type=str(item.get("type") or "").strip(),
             ref_date=today,
         )
         if is_new:
@@ -436,16 +500,26 @@ def filter_mistakes(
     unit: int | None = None,
     due_only: bool = False,
     include_mastered: bool = False,
+    ids: set[str] | None = None,
+    include_types: list[str] | None = None,
+    exclude_types: list[str] | None = None,
     ref_date: str | None = None,
 ) -> list[dict]:
     today = ref_date or date.today().isoformat()
     out = []
     for m in mistakes:
+        if ids is not None and m.get("id") not in ids:
+            continue
         if not include_mastered and m.get("mastered"):
             continue
         if subject and m.get("subject") != subject:
             continue
         if unit is not None and m.get("unit") != unit:
+            continue
+        qtype = str(m.get("question_type") or "").strip()
+        if include_types and not _matches_type_keywords(qtype, include_types):
+            continue
+        if exclude_types and _matches_type_keywords(qtype, exclude_types):
             continue
         if due_only:
             nr = m.get("next_review")
@@ -465,6 +539,8 @@ def cmd_list(args) -> int:
         unit=args.unit,
         due_only=args.due,
         include_mastered=args.all,
+        include_types=_parse_type_list(args.type),
+        exclude_types=_parse_type_list(args.exclude_type),
         ref_date=args.date,
     )
     print(json.dumps({
@@ -484,6 +560,8 @@ def cmd_due(args) -> int:
         subject=args.subject,
         due_only=True,
         include_mastered=False,
+        include_types=_parse_type_list(args.type),
+        exclude_types=_parse_type_list(args.exclude_type),
         ref_date=args.date,
     )
     if args.limit and args.limit > 0:
@@ -578,16 +656,113 @@ def cmd_stats(args) -> int:
     return 0
 
 
+_ANSWER_LAYOUT_DIRECTIVES = (
+    "{{workspace",
+    "{{tianzige",
+    "{{pinyin_tianzige",
+    "{{fourline",
+    "{{caizimi",
+    "{{zhaopengyou",
+    "{{tupian_xuanzi",
+    "{{lianxian",
+)
+
+
+def _build_redo_md(title: str, rows: list[dict], workspace_mm: int, *, pure_md: bool = False) -> str:
+    if pure_md:
+        meta_line = f"> 姓名：＿＿＿＿　　日期：＿＿＿＿　　用时：＿＿分钟　　共 {len(rows)} 题"
+    else:
+        meta_line = (
+            f'<div class="meta"><span>姓名：________</span><span>日期：________</span>'
+            f'<span>用时：____ 分钟</span><span>共 {len(rows)} 题</span></div>'
+        )
+    lines = [
+        f"# {title}",
+        "",
+        meta_line,
+        "",
+    ]
+    if not rows:
+        lines.append("暂无符合条件的错题记录。")
+        return "\n".join(lines).rstrip() + "\n"
+
+    by_subj: dict[str, list[dict]] = {}
+    for m in rows:
+        by_subj.setdefault(m.get("subject", "other"), []).append(m)
+    qno = 1
+    for subj, items in by_subj.items():
+        label = SUBJECT_LABELS.get(subj, subj)
+        lines.append(f"## {label}（共 {len(items)} 题）")
+        lines.append("")
+        for idx, m in enumerate(items):
+            stem_str = str(m.get("stem") or "").strip()
+            stem_lines = stem_str.splitlines() or [""]
+            lines.append(f"### 第 {qno} 题")
+            lines.append("")
+            for sl in stem_lines:
+                lines.append(sl)
+            qno += 1
+            if m.get("image"):
+                lines.append("")
+                lines.append(f"![原题配图]({m['image']})")
+            has_layout = any(tok in stem_str for tok in _ANSWER_LAYOUT_DIRECTIVES)
+            if workspace_mm > 0 and not has_layout:
+                lines.append("")
+                if pure_md:
+                    lines.append("答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿")
+                else:
+                    lines.append(f"{{{{workspace h={workspace_mm}}}}}")
+            lines.append("")
+            if pure_md and idx < len(items) - 1:
+                lines.append("---")
+                lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def cmd_export(args) -> int:
     c = resolve_child(args.child)
     bank = load_bank(c["id"])
-    rows = filter_mistakes(
-        bank["mistakes"],
-        subject=args.subject,
-        unit=args.unit,
-        due_only=False,
-        include_mastered=args.all,
-    )
+    id_filter = {s.strip() for s in args.ids.split(",") if s.strip()} if args.ids else None
+    inc_types = _parse_type_list(args.type)
+    exc_types = _parse_type_list(args.exclude_type)
+    if args.redo and not inc_types and not args.no_default_exclude:
+        for t in (c.get("mistake_exclude_types") or []):
+            ts = str(t).strip()
+            if ts and ts not in exc_types:
+                exc_types.append(ts)
+    if exc_types:
+        base_rows = filter_mistakes(
+            bank["mistakes"],
+            subject=args.subject,
+            unit=args.unit,
+            due_only=args.due,
+            include_mastered=args.all,
+            ids=id_filter,
+            include_types=inc_types or None,
+        )
+        rows = filter_mistakes(
+            bank["mistakes"],
+            subject=args.subject,
+            unit=args.unit,
+            due_only=args.due,
+            include_mastered=args.all,
+            ids=id_filter,
+            include_types=inc_types or None,
+            exclude_types=exc_types,
+        )
+        skipped_count = len(base_rows) - len(rows)
+    else:
+        rows = filter_mistakes(
+            bank["mistakes"],
+            subject=args.subject,
+            unit=args.unit,
+            due_only=args.due,
+            include_mastered=args.all,
+            ids=id_filter,
+            include_types=inc_types or None,
+        )
+        skipped_count = 0
+    skip_note = f"（已按题型排除 {skipped_count} 题：{', '.join(exc_types)}）" if skipped_count > 0 else ""
 
     # 决定输出格式：默认直接出 PDF；显式 --md-only 或 -o 指定 .md 时只出 MD
     if args.output:
@@ -595,45 +770,57 @@ def cmd_export(args) -> int:
         md_only = args.md_only or (out_path.suffix.lower() == ".md" and not args.keep_md)
     else:
         md_only = args.md_only
-        out_path = default_export_path(c["id"], md_only=md_only, subject=args.subject)
+        out_path = default_export_path(c["id"], md_only=md_only, subject=args.subject, redo=args.redo)
 
-    lines = [
-        f"# {c['nickname']}的错题本",
-        "",
-        f"> 更新日期：{date.today().isoformat()} ｜ 共 {len(rows)} 道错题",
-        "",
-    ]
-    if not rows:
-        lines.append("暂无符合条件的错题记录。")
+    if args.redo:
+        title = args.title or f"{c['nickname']}的错题重做卷"
+        md_text = _build_redo_md(title, rows, args.workspace_mm, pure_md=True)
+        pdf_md_text = _build_redo_md(title, rows, args.workspace_mm, pure_md=False)
     else:
-        by_subj: dict[str, list[dict]] = {}
-        for m in rows:
-            by_subj.setdefault(m.get("subject", "other"), []).append(m)
-        for subj, items in by_subj.items():
-            label = SUBJECT_LABELS.get(subj, subj)
-            lines.append(f"## {label}（{len(items)} 题）")
-            lines.append("")
-            for m in items:
-                unit_tag = f"第{m['unit']}单元" if m.get("unit") is not None else "未分单元"
-                status = "已掌握" if m.get("mastered") else f"待复习（下次 {m.get('next_review') or '-'}）"
-                lines.append(f"### [{m['id']}] {m['stem']}")
-                lines.append(f"- **状态**：{status} ｜ **错次**：{m.get('count', 1)} ｜ **单元**：{unit_tag}")
-                if m.get("wrong_answer") or m.get("correct_answer"):
-                    lines.append(f"- **错答**：{m.get('wrong_answer') or '（未记）'} ｜ **正解**：{m.get('correct_answer') or '（未记）'}")
-                if m.get("error_type"):
-                    lines.append(f"- **错因**：{m['error_type']}")
-                if m.get("knowledge_points"):
-                    lines.append(f"- **知识点**：{', '.join(m['knowledge_points'])}")
-                if m.get("notes"):
-                    lines.append(f"- **备注**：{m['notes']}")
+        title = args.title or f"{c['nickname']}的错题本"
+        lines = [
+            f"# {title}",
+            "",
+            f"> 更新日期：{date.today().isoformat()} ｜ 共 {len(rows)} 道错题",
+            "",
+        ]
+        if not rows:
+            lines.append("暂无符合条件的错题记录。")
+        else:
+            by_subj: dict[str, list[dict]] = {}
+            for m in rows:
+                by_subj.setdefault(m.get("subject", "other"), []).append(m)
+            for subj, items in by_subj.items():
+                label = SUBJECT_LABELS.get(subj, subj)
+                lines.append(f"## {label}（{len(items)} 题）")
                 lines.append("")
+                for m in items:
+                    unit_tag = f"第{m['unit']}单元" if m.get("unit") is not None else "未分单元"
+                    status = "已掌握" if m.get("mastered") else f"待复习（下次 {m.get('next_review') or '-'}）"
+                    lines.append(f"### [{m['id']}] {m['stem']}")
+                    if m.get("image"):
+                        lines.append("")
+                        lines.append(f"![原题配图]({m['image']})")
+                        lines.append("")
+                    qtype_tag = f" ｜ **题型**：{m['question_type']}" if m.get("question_type") else ""
+                    lines.append(f"- **状态**：{status} ｜ **错次**：{m.get('count', 1)} ｜ **单元**：{unit_tag}{qtype_tag}")
+                    if m.get("wrong_answer") or m.get("correct_answer"):
+                        lines.append(f"- **错答**：{m.get('wrong_answer') or '（未记）'} ｜ **正解**：{m.get('correct_answer') or '（未记）'}")
+                    if m.get("error_type"):
+                        lines.append(f"- **错因**：{m['error_type']}")
+                    if m.get("knowledge_points"):
+                        lines.append(f"- **知识点**：{', '.join(m['knowledge_points'])}")
+                    if m.get("notes"):
+                        lines.append(f"- **备注**：{m['notes']}")
+                    lines.append("")
+        md_text = "\n".join(lines).rstrip() + "\n"
+        pdf_md_text = md_text
 
-    md_text = "\n".join(lines).rstrip() + "\n"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if md_only:
         out_path.write_text(md_text, encoding="utf-8")
-        print(f"OK: 已导出 {len(rows)} 道错题到 {out_path}")
+        print(f"OK: 已导出 {len(rows)} 道错题到 {out_path}{skip_note}")
         return 0
 
     pdf_path = out_path if out_path.suffix.lower() == ".pdf" else out_path.with_suffix(".pdf")
@@ -641,10 +828,12 @@ def cmd_export(args) -> int:
         md_path = pdf_path.with_suffix(".md")
         md_path.write_text(md_text, encoding="utf-8")
     try:
-        render_pdf.render_md_text_to_pdf(md_text, pdf_path, chrome=args.chrome)
+        render_pdf.render_md_text_to_pdf(
+            pdf_md_text, pdf_path, chrome=args.chrome, base_dir=out_path.resolve().parent
+        )
     except (ValueError, RuntimeError) as e:
         sys.exit(f"错误：{e}")
-    print(f"OK: 已导出 {len(rows)} 道错题到 {pdf_path}")
+    print(f"OK: 已导出 {len(rows)} 道错题到 {pdf_path}{skip_note}")
     if args.keep_md:
         print(f"MD: {pdf_path.with_suffix('.md')}")
     return 0
@@ -667,6 +856,8 @@ def build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--unit", type=int, default=None)
     pa.add_argument("--source", default="", help="来源，如 作业照片/单元卷")
     pa.add_argument("--notes", default="")
+    pa.add_argument("--image", default="", help="原题配图路径（如裁剪后的 PNG）")
+    pa.add_argument("--qtype", "--question-type", dest="qtype", default="", help="题型，如 口算/算一算/填空/解决问题")
     pa.add_argument("--date", default=None, help="日期 YYYY-MM-DD（默认今天）")
     pa.set_defaults(func=cmd_add)
 
@@ -686,6 +877,8 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--unit", type=int, default=None)
     pl.add_argument("--due", action="store_true", help="只看今日到期复习的错题")
     pl.add_argument("--all", action="store_true", help="包含已掌握的错题")
+    pl.add_argument("--type", "--include-type", dest="type", default=None, help="仅保留匹配题型（逗号分隔，支持同义词）")
+    pl.add_argument("--exclude-type", default=None, help="排除匹配题型（逗号分隔，如 算一算,口算）")
     pl.add_argument("--date", default=None)
     pl.set_defaults(func=cmd_list)
 
@@ -693,6 +886,8 @@ def build_parser() -> argparse.ArgumentParser:
     pd.add_argument("--child", required=True)
     pd.add_argument("--subject", choices=["math", "chinese", "english"], default=None)
     pd.add_argument("--limit", type=int, default=0)
+    pd.add_argument("--type", "--include-type", dest="type", default=None, help="仅保留匹配题型（逗号分隔，支持同义词）")
+    pd.add_argument("--exclude-type", default=None, help="排除匹配题型（逗号分隔，如 算一算,口算）")
     pd.add_argument("--date", default=None)
     pd.set_defaults(func=cmd_due)
 
@@ -714,7 +909,15 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("--child", required=True)
     px.add_argument("--subject", choices=["math", "chinese", "english"], default=None)
     px.add_argument("--unit", type=int, default=None)
+    px.add_argument("--ids", default=None, help="仅导出指定错题 ID（逗号分隔，如 m_001,m_003）")
+    px.add_argument("--due", action="store_true", help="仅导出今日到期错题")
+    px.add_argument("--redo", action="store_true", help="纯题重做卷模式：去除答案/状态/错因，自动留作答空白")
+    px.add_argument("--title", default=None, help="自定义文档标题")
+    px.add_argument("--workspace-mm", type=int, default=24, help="--redo 模式下作答留白高度（毫米，0 关闭）")
     px.add_argument("--all", action="store_true", help="包含已掌握的错题")
+    px.add_argument("--type", "--include-type", dest="type", default=None, help="仅导出匹配题型（逗号分隔，支持同义词）")
+    px.add_argument("--exclude-type", default=None, help="排除匹配题型（逗号分隔，如 算一算,口算）")
+    px.add_argument("--no-default-exclude", action="store_true", help="--redo 模式下忽略孩子档案里的默认排除题型")
     px.add_argument("-o", "--output", default=None, help="输出路径（默认 ~/.primary-exam/children/<id>/reports/<日期>_错题本.pdf）")
     px.add_argument("--keep-md", action="store_true", help="生成 PDF 的同时保留 .md 文件")
     px.add_argument("--md-only", action="store_true", help="仅输出 .md 文件，不渲染 PDF")

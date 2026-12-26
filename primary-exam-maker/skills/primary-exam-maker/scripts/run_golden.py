@@ -19,9 +19,11 @@ import argparse
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -1180,6 +1182,281 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                         and "P." in p_p1 and "P.00" not in p_p1
                     )
     rep.add("PDF 大纲与目录页码校验", PASS if ok_7p else FAIL)
+
+    def _make_tiny_png(width: int, height: int, rgb: tuple[int, int, int] = (210, 210, 210)) -> bytes:
+        def _chunk(ctype: bytes, data: bytes) -> bytes:
+            crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+            return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+        raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b"")
+
+    # 8) mistake_bank.py export --redo 纯题重做卷校验
+    ok_8 = False
+    c_rc, _ = run([
+        sys.executable, str(SCRIPTS / "profile.py"), "add",
+        "--id", "redo_test", "--nickname", "摘录宝", "--enrollment-year", "2024",
+    ], env=env)
+    if c_rc == 0:
+        c_m1, o_m1 = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+            "--child", "摘录宝", "--subject", "math", "--stem", "23 + 49 = ?",
+            "--wrong-answer", "62", "--correct-answer", "72", "--error-type", "进位错",
+        ], env=env)
+        c_m2, o_m2 = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+            "--child", "摘录宝", "--subject", "chinese", "--stem", "看拼音写词语：chūn tiān {{tianzige n=2}}",
+            "--wrong-answer", "错字示例", "--correct-answer", "春天", "--error-type", "错别字",
+        ], env=env)
+        c_m3, o_m3 = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+            "--child", "摘录宝", "--subject", "math", "--stem", "看图计算阴影面积",
+            "--image", "crops/q3.png",
+        ], env=env)
+        if c_m1 == 0 and c_m2 == 0 and c_m3 == 0:
+            id1 = json.loads(o_m1)["mistake"]["id"]
+            id3 = json.loads(o_m3)["mistake"]["id"]
+            c_rd, o_rd = run([
+                sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+                "--child", "摘录宝", "--redo", "--md-only",
+            ], env=env)
+            redo_md_path = reg_home / "children" / "redo_test" / "reports" / f"{date.today():%Y%m%d}_错题重做卷.md"
+            sub_redo_path = tmp / "subset_redo.md"
+            c_rs_sub, _ = run([
+                sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+                "--child", "摘录宝", "--redo", "--ids", f"{id1},{id3}",
+                "-o", str(sub_redo_path), "--md-only",
+            ], env=env)
+            if c_rd == 0 and c_rs_sub == 0 and redo_md_path.exists() and sub_redo_path.exists():
+                import mistake_bank as mb_mod  # noqa: E402
+
+                rd_txt = redo_md_path.read_text(encoding="utf-8")
+                sub_txt = sub_redo_path.read_text(encoding="utf-8")
+                bank_rows = json.loads(
+                    (reg_home / "children" / "redo_test" / "mistakes.json").read_text(encoding="utf-8")
+                )["mistakes"]
+                pdf_redo_txt = mb_mod._build_redo_md("摘录宝的错题重做卷", bank_rows, 24, pure_md=False)
+                forbidden = (
+                    "62", "72", "进位错", "错字示例", "春天", "待复习", "[m_", "错次", "错答", "正解", "错因",
+                    "{{workspace", "<div",
+                )
+                ok_8 = (
+                    all(tok not in rd_txt for tok in forbidden)
+                    and rd_txt.count("答：＿＿＿＿") == 2
+                    and "{{tianzige n=2}}" in rd_txt
+                    and "\n![原题配图](crops/q3.png)" in rd_txt
+                    and "    ![原题配图](crops/q3.png)" not in rd_txt
+                    and pdf_redo_txt.count("{{workspace h=24}}") == 2
+                    and "{{tianzige n=2}}" in pdf_redo_txt
+                    and "23 + 49 = ?" in sub_txt
+                    and "看图计算阴影面积" in sub_txt
+                    and "看拼音写词语" not in sub_txt
+                )
+    rep.add("错题重做卷(export --redo)纯题无答案校验", PASS if ok_8 else FAIL)
+
+    # 9) render_pdf.py 本地图片自动内联校验
+    ok_9 = False
+    img_dir = tmp / "img_inline_test"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    (img_dir / "sample.png").write_bytes(_make_tiny_png(4, 4))
+    sample_md = img_dir / "doc.md"
+    sample_md.write_text("# 配图测试\n\n1. 看图回答：\n\n    ![原图](sample.png)\n\n    {{workspace h=15}}\n", encoding="utf-8")
+    sample_html = img_dir / "doc.html"
+    c_ih, _ = run([
+        sys.executable, str(SCRIPTS / "render_pdf.py"),
+        str(sample_md), "--html-only", "-o", str(sample_html),
+    ], env=env)
+    if c_ih == 0 and sample_html.exists():
+        h_txt = sample_html.read_text(encoding="utf-8")
+        html_ok = ("data:image/png;base64," in h_txt) and ('src="sample.png"' not in h_txt)
+        if not with_pdf:
+            ok_9 = html_ok
+        elif html_ok:
+            sample_pdf = img_dir / "doc.pdf"
+            c_ip, _ = run([
+                sys.executable, str(SCRIPTS / "render_pdf.py"),
+                str(sample_md), "-o", str(sample_pdf),
+            ], env=env)
+            ok_9 = c_ip == 0 and sample_pdf.exists() and sample_pdf.stat().st_size > 1000
+    rep.add("render_pdf 本地图片自动内联校验", PASS if ok_9 else FAIL)
+
+    # 10) crop_image.py 坐标解析与实图裁剪校验
+    ok_10 = False
+    crop_detail = ""
+    import crop_image as crop_mod  # noqa: E402
+
+    try:
+        assert crop_mod.parse_norm_box("0.1,0.2,0.5,0.6") == (0.1, 0.2, 0.5, 0.6)
+        assert crop_mod.norm_box_to_pixels((0.25, 0.25, 0.75, 0.75), 20, 20) == (5, 5, 15, 15)
+        assert crop_mod.norm_box_to_pixels((0.0, 0.0, 0.5, 0.5), 100, 100, pad=0.1) == (0, 0, 60, 60)
+        for bad_spec in ("0.8,0.2,0.5,0.6", "0,0,1.2,1", "0.1,0.2,0.3"):
+            try:
+                crop_mod.parse_norm_box(bad_spec)
+                raise AssertionError(f"非法坐标未报错: {bad_spec}")
+            except ValueError:
+                pass
+        safe_name = crop_mod.sanitize_crop_name("../a/b")
+        assert ".." not in safe_name and "/" not in safe_name and safe_name
+
+        try:
+            backend = crop_mod.detect_backend()
+        except RuntimeError:
+            backend = ""
+
+        if not backend:
+            ok_10 = True
+            crop_detail = "纯函数通过（无 PIL/sips，跳过实图裁剪）"
+        else:
+            cdir = tmp / "crop_test"
+            cdir.mkdir(parents=True, exist_ok=True)
+            photo = cdir / "photo.png"
+            photo.write_bytes(_make_tiny_png(20, 20))
+            c_info, o_info = run([sys.executable, str(SCRIPTS / "crop_image.py"), str(photo), "--info"], env=env)
+            single_out = cdir / "out_single.png"
+            c_sg, _ = run([
+                sys.executable, str(SCRIPTS / "crop_image.py"), str(photo),
+                "--box", "0.25,0.25,0.75,0.75", "--print-clean", "-o", str(single_out),
+            ], env=env)
+            c_sg_info, o_sg_info = run([sys.executable, str(SCRIPTS / "crop_image.py"), str(single_out), "--info"], env=env)
+            batch_dir = cdir / "batch"
+            c_bt, o_bt = run([
+                sys.executable, str(SCRIPTS / "crop_image.py"), str(photo),
+                "--crop", "q1=0.0,0.0,0.5,0.5", "--crop", "q2=0.5,0.5,1.0,1.0",
+                "-o", str(batch_dir),
+            ], env=env)
+            if c_info == 0 and c_sg == 0 and c_sg_info == 0 and c_bt == 0:
+                info_d = json.loads(o_info)
+                sg_d = json.loads(o_sg_info)
+                bt_list = json.loads(o_bt)
+                ok_10 = (
+                    info_d["width"] == 20 and info_d["height"] == 20
+                    and single_out.exists() and sg_d["width"] == 10 and sg_d["height"] == 10
+                    and len(bt_list) == 2
+                    and all(Path(it["path"]).exists() and it["width"] == 10 and it["height"] == 10 for it in bt_list)
+                )
+                crop_detail = f"backend={backend}"
+    except Exception as exc:
+        crop_detail = str(exc)
+    rep.add("crop_image 坐标解析与实图裁剪校验", PASS if ok_10 else FAIL, crop_detail)
+
+    # 11) render_pdf 纯 Markdown 方框/横线增强与防误伤校验
+    ok_11 = False
+    enh_detail = ""
+    try:
+        import render_pdf as rp_mod  # noqa: E402
+
+        sample_pure_md = "\n\n".join([
+            "眼睛：□ ○ □ ＝ □（　　）",
+            "腿：＿＿＿ ○ ＿＿＿ ＝ ＿＿＿（　　）",
+            "复核：□粗心 □进退位",
+            "在 ○ 里填 >、< 或 =，以及 ●●●　○○○○○○",
+            "示例：`□ ○ □ ＝ □`",
+        ])
+        h = rp_mod.build_html(sample_pure_md)
+        ok_11 = (
+            h.count('class="math-box"') == 3
+            and h.count('class="math-op"') == 2
+            and h.count('class="write-line"') == 3
+            and "□粗心" in h
+            and "□进退位" in h
+            and "在 ○ 里填" in h
+            and "○○○○○○" in h
+            and "<code>□ ○ □ ＝ □</code>" in h
+        )
+        if not ok_11:
+            enh_detail = (
+                f"box={h.count('class=\"math-box\"')} op={h.count('class=\"math-op\"')} "
+                f"line={h.count('class=\"write-line\"')}"
+            )
+    except Exception as exc:
+        enh_detail = str(exc)
+    rep.add("render_pdf 纯 Markdown 方框/横线增强与防误伤校验", PASS if ok_11 else FAIL, enh_detail)
+
+    # 12) 错题题型记录与排除/筛选过滤校验
+    ok_12 = False
+    qt_detail = ""
+    try:
+        tb_bank = json.loads(bank_file.read_text(encoding="utf-8"))["mistakes"]
+        tb_has_qtype = any(m.get("id") == "m_001" and m.get("question_type") == "填空" for m in tb_bank)
+        c_qt_add, _ = run([
+            sys.executable, str(SCRIPTS / "profile.py"), "add",
+            "--id", "qtype_test", "--nickname", "滤题宝", "--enrollment-year", "2024",
+        ], env=env)
+        adds = [
+            ("口算", "4 × 4 = 16"),
+            ("算一算", "5 × 6 = 30"),
+            ("填空", "3 个 5 相加是（ ）"),
+            ("解决问题", "青蛙有多少条腿？"),
+        ]
+        add_ok = c_qt_add == 0
+        for qt, st in adds:
+            rc, _ = run([
+                sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+                "--child", "滤题宝", "--subject", "math", "--qtype", qt, "--stem", st,
+            ], env=env)
+            add_ok = add_ok and (rc == 0)
+
+        out_exc = tmp / "qt_exc.md"
+        out_inc = tmp / "qt_inc.md"
+        out_def = tmp / "qt_def.md"
+        out_nodef = tmp / "qt_nodef.md"
+        c_exc, o_exc = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+            "--child", "滤题宝", "--redo", "--exclude-type", "算一算",
+            "-o", str(out_exc), "--md-only",
+        ], env=env)
+        c_inc, _ = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+            "--child", "滤题宝", "--redo", "--type", "应用题",
+            "-o", str(out_inc), "--md-only",
+        ], env=env)
+        c_up1, _ = run([
+            sys.executable, str(SCRIPTS / "profile.py"), "update",
+            "滤题宝", "--exclude-types", "算一算",
+        ], env=env)
+        c_def, _ = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+            "--child", "滤题宝", "--redo", "-o", str(out_def), "--md-only",
+        ], env=env)
+        c_nodef, _ = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+            "--child", "滤题宝", "--redo", "--no-default-exclude",
+            "-o", str(out_nodef), "--md-only",
+        ], env=env)
+        c_up2, _ = run([
+            sys.executable, str(SCRIPTS / "profile.py"), "update",
+            "滤题宝", "--exclude-types", "none",
+        ], env=env)
+        _, o_prof = run([sys.executable, str(SCRIPTS / "profile.py"), "get", "滤题宝"], env=env)
+        prof_cleared = json.loads(o_prof).get("mistake_exclude_types") == []
+
+        if (
+            tb_has_qtype and add_ok and c_exc == 0 and c_inc == 0
+            and c_up1 == 0 and c_def == 0 and c_nodef == 0 and c_up2 == 0
+        ):
+            t_exc = out_exc.read_text(encoding="utf-8")
+            t_inc = out_inc.read_text(encoding="utf-8")
+            t_def = out_def.read_text(encoding="utf-8")
+            t_nodef = out_nodef.read_text(encoding="utf-8")
+            ok_12 = (
+                "4 × 4 = 16" not in t_exc and "5 × 6 = 30" not in t_exc
+                and "3 个 5 相加是（ ）" in t_exc and "青蛙有多少条腿？" in t_exc
+                and "已按题型排除 2 题" in o_exc
+                and "青蛙有多少条腿？" in t_inc and "3 个 5 相加是（ ）" not in t_inc
+                and "4 × 4 = 16" not in t_def and "5 × 6 = 30" not in t_def
+                and "3 个 5 相加是（ ）" in t_def and "青蛙有多少条腿？" in t_def
+                and "4 × 4 = 16" in t_nodef and "5 × 6 = 30" in t_nodef
+                and prof_cleared
+            )
+        if not ok_12:
+            qt_detail = (
+                f"tb={tb_has_qtype} add={add_ok} rc=({c_exc},{c_inc},{c_up1},{c_def},{c_nodef},{c_up2}) "
+                f"cleared={prof_cleared} exc_msg={o_exc.strip()}"
+            )
+    except Exception as exc:
+        qt_detail = str(exc)
+    rep.add("错题题型记录与排除/筛选过滤校验", PASS if ok_12 else FAIL, qt_detail)
 
 
 def main() -> int:

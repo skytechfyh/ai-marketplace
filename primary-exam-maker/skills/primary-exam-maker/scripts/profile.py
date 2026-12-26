@@ -171,6 +171,16 @@ def cmd_update(args) -> int:
             subj["edition"] = args.edition
     elif args.current_unit is not None or args.difficulty or args.edition:
         sys.exit("错误：修改 current_unit / difficulty / edition 时必须指定 --subject")
+    if args.exclude_types is not None:
+        raw_items = [x.strip() for x in args.exclude_types.replace("，", ",").split(",") if x.strip()]
+        if not raw_items or (len(raw_items) == 1 and raw_items[0].lower() in ("none", "无")):
+            c["mistake_exclude_types"] = []
+        else:
+            deduped: list[str] = []
+            for item in raw_items:
+                if item not in deduped:
+                    deduped.append(item)
+            c["mistake_exclude_types"] = deduped
     save_store(data)
     print(json.dumps(enrich_child(c), ensure_ascii=False, indent=2))
     return 0
@@ -224,6 +234,7 @@ def main() -> int:
     p_upd.add_argument("--current-unit", type=int)
     p_upd.add_argument("--difficulty", choices=list(VALID_DIFFICULTIES))
     p_upd.add_argument("--edition")
+    p_upd.add_argument("--exclude-types", default=None, help="错题摘录/重做卷默认排除的题型（逗号分隔，如 算一算,口算；传 none 清空）")
     p_upd.set_defaults(func=cmd_update)
 
     p_fr = sub.add_parser("check-freshness", help="检查教材元数据校对日期是否超过 6 个月")

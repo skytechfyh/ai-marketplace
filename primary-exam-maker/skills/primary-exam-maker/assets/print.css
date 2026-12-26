@@ -144,3 +144,46 @@ a.toc-link:hover { text-decoration: underline; }
 .bundle-day-heading { font-size: 14pt; margin: 0 0 3mm; padding-bottom: 1mm; border-bottom: 0.35mm solid #333; break-after: avoid; }
 h3.plan-day-head { margin: 0 0 1.5mm; font-size: 11.5pt; }
 .bundle-summary-table td.toc-page-col, .bundle-summary-table th.toc-page-col { text-align: center; white-space: nowrap; min-width: 11mm; }
+
+/* ---- 错题配图与原图裁剪 ---- */
+img { max-width: 100%; height: auto; }
+li img, p > img, .mistake-img img {
+  display: block;
+  max-width: 85%;
+  max-height: 75mm;
+  object-fit: contain;
+  margin: 2mm 0;
+  border: 0.2mm solid #ccc;
+  border-radius: 1mm;
+  break-inside: avoid;
+}
+
+/* ---- 纯 Markdown 作答框与书写横线（PDF 打印自动放大） ---- */
+.math-box {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 10mm;
+  height: 7.5mm;
+  border: 0.35mm solid #000;
+  border-radius: 0.8mm;
+  vertical-align: middle;
+  margin: 1mm 1mm;
+}
+.math-op {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 6.5mm;
+  height: 6.5mm;
+  border: 0.35mm solid #000;
+  border-radius: 50%;
+  vertical-align: middle;
+  margin: 1mm 1mm;
+}
+.write-line {
+  display: inline-block;
+  max-width: 100%;
+  height: 6.5mm;
+  border-bottom: 0.35mm solid #000;
+  vertical-align: bottom;
+  margin: 0.5mm 0.8mm;
+}

@@ -1,10 +1,10 @@
 ---
 name: primary-exam-maker
-description: Generate printable primary school practice sheets, unit/midterm/final exams, oral math cards, dictations, review/preview study plans (including cross-term ahead-of-schedule preview guides), and separated parent answer keys with grading tables in Chinese, Math, and English (Grades 2-3). Use when the user asks to create exams, oral math sheets, dictations, mistake-targeted practice, knowledge-point drills, review/preview study plans, or manage child study profiles.
+description: Generate printable primary school practice sheets, unit/midterm/final exams, oral math cards, dictations, photo mistake extraction into answer-free redo sheets, review/preview study plans (including cross-term ahead-of-schedule preview guides), and separated parent answer keys with grading tables in Chinese, Math, and English (Grades 2-3). Use when the user asks to create exams, oral math sheets, dictations, extract wrong questions from photos, mistake-targeted practice, knowledge-point drills, review/preview study plans, or manage child study profiles.
 metadata:
   surface-gui: supported
   surface-cli: supported
-  trigger-hints: 出试卷, 出题, 单元测验, 期中卷, 期末卷, 口算卡, 听写单, 错题专项, 知识点专项, 打印练习卷, 孩子档案, 复习计划, 预习计划, 学习计划, 寒暑假计划, 下册预习, 新知识预习, 预习导学单, primary exam, printable worksheet, dictation sheet, study plan, review plan, preview plan
+  trigger-hints: 出试卷, 出题, 单元测验, 期中卷, 期末卷, 口算卡, 听写单, 错题专项, 错题摘录, 拍照摘错题, 错题重做卷, 纯错题文档, 知识点专项, 打印练习卷, 孩子档案, 复习计划, 预习计划, 学习计划, 寒暑假计划, 下册预习, 新知识预习, 预习导学单, primary exam, printable worksheet, dictation sheet, extract mistakes, study plan, review plan, preview plan
   preferred-tools: bash, readLocalFile, writeLocalFile, glob, grep, read_document, visionInspect
 ---
 
@@ -36,7 +36,12 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 - **整卷（单元/期中/期末）**：运行 `python3 "$SKILL_DIR/scripts/plan_exam.py" --subject <math|chinese|english> --grade <2|3> --term <up|down> --kind <unit|midterm|final> [--units 1,2] [--difficulty basic|standard|advanced]`，按输出的大题结构、分值、可用知识点与字词范围出题；不要凭记忆编模板。
 - **专项练习（题型 / 知识点 / 错题）必须先向家长确认题数**，不要替家长决定。
 - **知识点专项**：先运行 `python3 "$SKILL_DIR/scripts/plan_kp_drill.py" --subject ... --grade ... --term ... --kp <知识点ID> --count <题数>`，按输出的“理解→基础练→变式→综合”梯度与错因出题。
-- **错题定向专项**：收到文字或图片错题后，先列出“题干 / 孩子错答 / 正确答案 / 错因”，**等家长确认后再出题**；确认后顺手用 `mistake_bank.py add` 写入该孩子的错题库（`~/.primary-exam/children/<id>/mistakes.json`）。
+- **拍照错题原题摘录（纯题重做文档，无需答案、不出变式）**：家长只要把照片里的错题原样摘出放到新文档、不要照片里的答案/批改也不需要变式题时走此分支。
+  1. 直接读图识别错题（依据红叉/圈画/订正痕迹或指定题号；辨认不清标 `[待核对]`，不臆造），**彻底剥离**手写答案、红笔批改、分数及姓名/班级/学校。支持**按大题/题型过滤**（排除如 `算一算/口算/直接写出得数/抄写`，或只摘 `填空/解决问题`）；若孩子档案配置了 `mistake_exclude_types`（`profile.py update <称呼> --exclude-types "算一算,口算"`）则自动遵循。完成后须明确汇报「已按题型跳过」的大题与题数，避免家长误以为漏看。
+  2. 纯文字/算式直接转录；简单几何/钟表/统计图用 `{{fig_...}}` 重绘；复杂原卷插图用 `python3 "$SKILL_DIR/scripts/crop_image.py" <照片> --box x1,y1,x2,y2 --pad 0.01 --print-clean -o <图.png>` 裁剪（批量可重复传 `--crop name=x1,y1,x2,y2 -o <目录>`）。
+  3. 整理为 **100% 纯标准 Markdown**（严禁写入 `{{blank}}`、`{{workspace}}`、`<div class="meta">` 等内部渲染指令/HTML，也不要在列表项下做 4 空格缩进嵌套；用 `### 1.` 标题 + 顶格段落与 `![原题配图](图.png)`），作答空位同时支持两种纯 Markdown 写法（避免半角 `_` 触发斜体/加粗）：① **原卷方框风**（`□ ○ □ ＝ □（　　）`，`render_pdf.py` 转 PDF 时自动放大为 `10×7.5mm` 方框与 `6.5mm` 圆圈）；② **通用宽横线风**（`＿＿＿ ○ ＿＿＿ ＝ ＿＿＿（　　）` 或 `＿＿＿＿＿＿`，任意 Markdown 编辑器直接打印也够写，转 PDF 时自动转为平滑实线并放大圆圈）。直接落盘 `.md` 或运行 `python3 "$SKILL_DIR/scripts/render_pdf.py" <重做单.md>` 输出无答案 A4 PDF（自动内联本地配图；**不走 `validate_exam.py`，不强制建档，不强制填答案，不生成答案卷**）。
+  4. 可选持久化：若家长想长期跟踪，顺手用 `mistake_bank.py add` 入库（`--wrong-answer`/`--correct-answer` 可留空，配图传 `--image`，题型传 `--qtype`），后续用 `mistake_bank.py export --child <称呼> --redo [--ids ...] [--type ...|--exclude-type ...|--no-default-exclude]` 随时重导纯净无答案重做卷。
+- **错题定向专项（出变式巩固卷）**：收到文字或图片错题且家长需要同构/迁移变式巩固时，先列出“题干 / 孩子错答 / 正确答案 / 错因”，**等家长确认后再出题**；确认后顺手用 `mistake_bank.py add` 写入该孩子的错题库（`~/.primary-exam/children/<id>/mistakes.json`）。
 - **错题复习 / 错题本抽题**：先运行 `python3 "$SKILL_DIR/scripts/mistake_bank.py" due --child <称呼>` 查看到期错题再出变式。
 
 ### 3. 加载教材范围与结构模板
@@ -87,11 +92,11 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
   - 按逐题实得分：`python3 "$SKILL_DIR/scripts/practice_log.py" record --child <称呼> --exam-json <子目录/exam.json> --scores "4,0,5,6,2.5" --sync-mistakes`
   - 简单记录（只记总分）：`python3 "$SKILL_DIR/scripts/practice_log.py" record --child <称呼> --subject math --total 100 --score 92.5 [--plan <plan_id> --plan-day 1]`
 - **错题本与间隔复习**（统一保存在 `~/.primary-exam/children/<id>/mistakes.json`）：
-  - 单题入库（同题自动合并计数）：`python3 "$SKILL_DIR/scripts/mistake_bank.py" add --child <称呼> --subject math --stem "..." --wrong-answer "..." --correct-answer "..." --error-type "..."`
-  - 单独从试卷批量入库：`python3 "$SKILL_DIR/scripts/mistake_bank.py" add-from-exam --child <称呼> --exam-json <exam.json> --wrong-nos "2,5"`（也支持 `--results` / `--scores`）
-  - 查看今日到期错题：`python3 "$SKILL_DIR/scripts/mistake_bank.py" due --child <称呼>`
+  - 单题入库（同题自动合并计数）：`python3 "$SKILL_DIR/scripts/mistake_bank.py" add --child <称呼> --subject math --stem "..." --wrong-answer "..." --correct-answer "..." --error-type "..." [--qtype "解决问题"]`
+  - 单独从试卷批量入库：`python3 "$SKILL_DIR/scripts/mistake_bank.py" add-from-exam --child <称呼> --exam-json <exam.json> --wrong-nos "2,5"`（自动带入题型 `question_type`，也支持 `--results` / `--scores`）
+  - 查看今日到期错题：`python3 "$SKILL_DIR/scripts/mistake_bank.py" due --child <称呼> [--type ...|--exclude-type ...]`
   - 记录复习结果（3/7/14/30 天间隔）：`python3 "$SKILL_DIR/scripts/mistake_bank.py" review --child <称呼> --ids m_001 --passed`（或 `--failed`）
-  - 导出可打印错题本 PDF：`python3 "$SKILL_DIR/scripts/mistake_bank.py" export --child <称呼>`（默认直接输出 `~/.primary-exam/children/<id>/reports/<日期>_错题本.pdf`）
+  - 导出可打印错题本 / 纯题重做卷 PDF：`python3 "$SKILL_DIR/scripts/mistake_bank.py" export --child <称呼>`（默认输出 `reports/<日期>_错题本.pdf`）；加 `--redo [--ids m_001,m_003] [--due] [--type ...|--exclude-type 算一算,口算|--no-default-exclude] [--workspace-mm 24]` 输出**无答案/无错因/带作答留白**的纯题重做卷（`reports/<日期>_错题重做卷.pdf`；可用 `profile.py update <称呼> --exclude-types "算一算,口算"` 设默认排除）。
 - **查看学情**：`practice_log.py stats --child <称呼> [--subject math]`、`weak-points --child <称呼> [--subject math]`（按学科隔离单元，不跨科混淆）、`mistake_bank.py stats --child <称呼>`。
 - **进度报告 PDF**：`python3 "$SKILL_DIR/scripts/generate_progress_report.py" --child <称呼> [--last 14] [--subject math]`，默认直接渲染含条形图的 PDF 到 `~/.primary-exam/children/<id>/reports/<日期>_学习进度报告.pdf`。
 
