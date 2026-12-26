@@ -187,3 +187,20 @@ li img, p > img, .mistake-img img {
   vertical-align: bottom;
   margin: 0.5mm 0.8mm;
 }
+
+/* ---- 纯 Markdown 应用题/操作题标准答题框 ---- */
+blockquote.answer-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 40mm;
+  border: 0.25mm dashed #999;
+  border-left: 0.25mm dashed #999;
+  background: #fff;
+  border-radius: 1.2mm;
+  padding: 2mm 3.5mm;
+  margin: 2mm 0 3.5mm;
+  font-size: 12pt;
+  break-inside: avoid;
+}
+blockquote.answer-box p { margin: 0; }

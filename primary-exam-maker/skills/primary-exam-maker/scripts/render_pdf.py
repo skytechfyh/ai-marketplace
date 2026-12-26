@@ -62,8 +62,10 @@ _IMG_SRC_RE = re.compile(r'(<img\b[^>]*\bsrc=)(["\'])([^"\']+)\2', re.IGNORECASE
 _MAX_INLINE_IMG_BYTES = 8 * 1024 * 1024
 
 
-def _inline_local_images(html_text: str, base_dir: Path | None) -> str:
+def _inline_local_images(html_text: str, base_dir: Path | None, *, strict: bool = False) -> str:
     """将本地图片 src 转为 base64 data URI（>8MB 时转为 file://），避免临时 HTML 目录加载失败。"""
+    missing: list[str] = []
+
     def _replace(m: re.Match) -> str:
         prefix, quote, raw_src = m.group(1), m.group(2), m.group(3)
         src_unesc = html.unescape(raw_src).strip()
@@ -77,8 +79,10 @@ def _inline_local_images(html_text: str, base_dir: Path | None) -> str:
         try:
             resolved = candidate.resolve()
         except OSError:
+            missing.append(raw_src)
             return m.group(0)
-        if not resolved.is_file():
+        if not resolved.is_file() or resolved.stat().st_size == 0:
+            missing.append(raw_src)
             return m.group(0)
         if resolved.stat().st_size <= _MAX_INLINE_IMG_BYTES:
             mime = _MIME_TYPES.get(resolved.suffix.lower(), "application/octet-stream")
@@ -86,7 +90,13 @@ def _inline_local_images(html_text: str, base_dir: Path | None) -> str:
             return f"{prefix}{quote}data:{mime};base64,{b64}{quote}"
         return f"{prefix}{quote}{resolved.as_uri()}{quote}"
 
-    return _IMG_SRC_RE.sub(_replace, html_text)
+    out = _IMG_SRC_RE.sub(_replace, html_text)
+    if missing:
+        msg = f"发现缺失或为空的本地配图：{', '.join(missing)}"
+        if strict:
+            raise ValueError(msg)
+        print(f"WARN: {msg}", file=sys.stderr)
+    return out
 
 
 _PROTECTED_HTML_RE = re.compile(
@@ -127,7 +137,37 @@ def _enhance_pure_md_blanks(html_text: str) -> str:
     return "".join(chunks)
 
 
-def build_html(md_text: str, *, base_dir: Path | None = None) -> str:
+_BLOCKQUOTE_RE = re.compile(r"<blockquote>(.*?)</blockquote>", re.IGNORECASE | re.DOTALL)
+_FIRST_P_RE = re.compile(r"^\s*<p\b[^>]*>(.*?)</p>", re.IGNORECASE | re.DOTALL)
+_ANSWER_BOX_PREFIX_RE = re.compile(r"^(?:解|列式|解答|列式解答|画一画|作答区|写一写)[：:]")
+_EMPTY_P_RE = re.compile(r"<p\b[^>]*>(?:\s|\u3000|&nbsp;|<br\s*/?>)*</p>", re.IGNORECASE)
+_CODE_SVG_PROTECTED_RE = re.compile(
+    r"(<(?:svg|code|pre|style|script)\b[^>]*>.*?</(?:svg|code|pre|style|script)>)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _enhance_answer_boxes(html_text: str) -> str:
+    """将纯 Markdown 标准答题引用块（> 解： / > 画一画： 等）自动美化为 .answer-box。"""
+    def _replace_bq(m: re.Match) -> str:
+        inner = m.group(1)
+        first_p = _FIRST_P_RE.match(inner)
+        if not first_p:
+            return m.group(0)
+        lead_text = re.sub(r"</?(?:strong|b)\b[^>]*>", "", first_p.group(1), flags=re.IGNORECASE)
+        lead_text = html.unescape(re.sub(r"<[^>]+>", "", lead_text)).strip()
+        if not _ANSWER_BOX_PREFIX_RE.match(lead_text):
+            return m.group(0)
+        cleaned = _EMPTY_P_RE.sub("", inner)
+        return f'<blockquote class="answer-box">{cleaned}</blockquote>'
+
+    chunks = _CODE_SVG_PROTECTED_RE.split(html_text)
+    for i in range(0, len(chunks), 2):
+        chunks[i] = _BLOCKQUOTE_RE.sub(_replace_bq, chunks[i])
+    return "".join(chunks)
+
+
+def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: bool = False) -> str:
     try:
         import markdown
     except ImportError as exc:
@@ -138,8 +178,9 @@ def build_html(md_text: str, *, base_dir: Path | None = None) -> str:
     body = markdown.markdown(
         directives.expand(md_text), extensions=["tables", "sane_lists", "md_in_html"]
     )
-    body = _inline_local_images(body, base_dir)
+    body = _inline_local_images(body, base_dir, strict=strict_images)
     body = _enhance_pure_md_blanks(body)
+    body = _enhance_answer_boxes(body)
     css = CSS.read_text(encoding="utf-8")
     css = css.replace("__CROSS__", directives.CROSS_URI).replace("__PYLINES__", directives.PINYIN_URI)
     return f"<!doctype html><html lang='zh'><head><meta charset='utf-8'><style>{css}</style></head><body>{body}</body></html>"
@@ -229,9 +270,10 @@ def render_md_text_to_pdf(
     chrome: str | None = None,
     *,
     base_dir: Path | None = None,
+    strict_images: bool = False,
 ) -> Path:
     """将 Markdown 文本直接渲染为 PDF（不落盘 .md 中间文件）。"""
-    html = build_html(md_text, base_dir=base_dir)
+    html = build_html(md_text, base_dir=base_dir, strict_images=strict_images)
     chrome_bin = find_chrome(chrome)
     if not chrome_bin:
         raise RuntimeError(
@@ -265,6 +307,7 @@ def main():
     ap.add_argument("md", type=Path)
     ap.add_argument("-o", "--out", type=Path)
     ap.add_argument("--html-only", action="store_true", help="只输出 HTML，便于调试版式")
+    ap.add_argument("--strict-images", action="store_true", help="本地配图缺失或为空时直接报错退出")
     ap.add_argument("--chrome", help="Chrome/Chromium/Edge 可执行文件路径（默认自动检测，可用 CHROME_PATH 环境变量）")
     a = ap.parse_args()
 
@@ -273,7 +316,7 @@ def main():
     out = a.out or a.md.with_suffix(".pdf")
     if a.html_only:
         try:
-            html = build_html(md_text, base_dir=base_dir)
+            html = build_html(md_text, base_dir=base_dir, strict_images=a.strict_images)
         except (ValueError, RuntimeError) as e:
             sys.exit(f"错误：{a.md.name} {e}")
         out = out.with_suffix(".html")
@@ -282,7 +325,7 @@ def main():
         print(out)
         return
     try:
-        render_md_text_to_pdf(md_text, out, chrome=a.chrome, base_dir=base_dir)
+        render_md_text_to_pdf(md_text, out, chrome=a.chrome, base_dir=base_dir, strict_images=a.strict_images)
     except ValueError as e:
         sys.exit(f"错误：{a.md.name} {e}")
     except RuntimeError as e:

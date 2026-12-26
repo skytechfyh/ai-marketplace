@@ -1458,6 +1458,229 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         qt_detail = str(exc)
     rep.add("错题题型记录与排除/筛选过滤校验", PASS if ok_12 else FAIL, qt_detail)
 
+    # 13) validate_redo_md.py 纯题重做单门禁校验（正例 + 各类反例）
+    ok_13 = False
+    vrd_detail = ""
+    try:
+        import validate_redo_md as vrd_mod  # noqa: E402
+
+        vrd_dir = tmp / "vrd_test"
+        (vrd_dir / "crops").mkdir(parents=True, exist_ok=True)
+        (vrd_dir / "crops" / "q1.png").write_bytes(_make_tiny_png(6, 6))
+        good_md = "\n".join([
+            "# 二年级上册数学 · 错题重做单",
+            "",
+            "> 姓名：＿＿＿＿　　日期：＿＿＿＿　　用时：＿＿分钟",
+            "",
+            "## 一、填空题（共 3 题）",
+            "",
+            "### 1.",
+            "",
+            "如图，共有（　　）个苹果。",
+            "",
+            "![苹果图](crops/q1.png)",
+            "",
+            "### 2.",
+            "",
+            "下面的图形分别表示什么数？",
+            "",
+            "### 3.",
+            "",
+            "在计数器上，用 3 颗珠一共可以表示出（ ）个不同的三位数。",
+            "",
+            "## 二、解决问题（共 1 题）",
+            "",
+            "### 1.",
+            "",
+            "小明买了 5 支铅笔，每支 2 元，一共多少元？",
+            "",
+            "> 解：",
+            ">",
+            "> 　",
+            ">",
+            "> 答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+            "",
+        ])
+        r_good = vrd_mod.validate_redo_markdown(good_md, base_dir=vrd_dir)
+        bad_cases = {
+            "来源残留": good_md.replace("> 姓名", "来源：某目录\n\n> 姓名"),
+            "照片页码": good_md.replace("## 一、填空题（共 3 题）", "## p66（第一单元）"),
+            "占位替图": good_md.replace("![苹果图](crops/q1.png)", "（图见原卷 p67）"),
+            "缺失图片": good_md.replace("crops/q1.png", "crops/missing.png"),
+            "视觉词缺图": good_md.replace("\n![苹果图](crops/q1.png)\n", "\n"),
+            "应用题无留白": good_md.split("> 解：")[0],
+            "仅写答缺答题框": good_md.replace("> 解：\n>\n> 　\n>\n> 答：", "> 答："),
+            "存疑批注": good_md + "\n〔存疑〕待家长确认\n",
+        }
+        bad_results = {k: vrd_mod.validate_redo_markdown(v, base_dir=vrd_dir)["ok"] for k, v in bad_cases.items()}
+        ok_13 = r_good["ok"] and not any(bad_results.values())
+        if not ok_13:
+            vrd_detail = f"good={r_good} bad={bad_results}"
+    except Exception as exc:
+        vrd_detail = str(exc)
+    rep.add("validate_redo_md 重做单门禁校验", PASS if ok_13 else FAIL, vrd_detail)
+
+    # 14) crop_image.py --remove-red / --grid / --manifest 校验
+    ok_14 = False
+    ext_crop_detail = ""
+    try:
+        be_14 = ""
+        try:
+            be_14 = crop_mod.detect_backend()
+        except RuntimeError:
+            be_14 = ""
+        if be_14 != "pil":
+            ok_14 = True
+            ext_crop_detail = f"跳过 Pillow 专属增强校验（backend={be_14 or 'none'}）"
+        else:
+            from PIL import Image  # noqa: E402
+
+            mdir = tmp / "crop_ext_test"
+            mdir.mkdir(parents=True, exist_ok=True)
+            src_a = mdir / "a.png"
+            src_b = mdir / "b.png"
+            img_a = Image.new("RGB", (20, 20), (255, 255, 255))
+            # 左侧画红笔像素，右侧画黑色印刷像素
+            for y in range(4, 16):
+                img_a.putpixel((5, y), (220, 30, 30))
+                img_a.putpixel((14, y), (15, 15, 15))
+            img_a.save(src_a)
+            img_b = Image.new("RGB", (20, 20), (240, 240, 240))
+            img_b.save(src_b)
+
+            no_red_out = mdir / "no_red.png"
+            grid_out = mdir / "grid.png"
+            manifest_path = mdir / "crops.json"
+            manifest_out_dir = mdir / "m_crops"
+            manifest_path.write_text(json.dumps({
+                "crops": [
+                    {"image": "a.png", "name": "qa", "box": [0.0, 0.0, 1.0, 1.0], "remove_red": True},
+                    {"image": "b.png", "name": "qb", "box": "0.0,0.0,0.5,0.5"},
+                ]
+            }, ensure_ascii=False), encoding="utf-8")
+
+            c_nr, _ = run([
+                sys.executable, str(SCRIPTS / "crop_image.py"), str(src_a),
+                "--box", "0.0,0.0,1.0,1.0", "--remove-red", "-o", str(no_red_out),
+            ], env=env)
+            c_gr, _ = run([
+                sys.executable, str(SCRIPTS / "crop_image.py"), str(src_a),
+                "--grid", "-o", str(grid_out),
+            ], env=env)
+            c_mf, o_mf = run([
+                sys.executable, str(SCRIPTS / "crop_image.py"),
+                "--manifest", str(manifest_path), "-o", str(manifest_out_dir),
+            ], env=env)
+            if c_nr == 0 and c_gr == 0 and c_mf == 0:
+                cleaned = Image.open(no_red_out).convert("RGB")
+                red_px = cleaned.getpixel((5, 10))
+                blk_px = cleaned.getpixel((14, 10))
+                mf_list = json.loads(o_mf)
+                ok_14 = (
+                    red_px == (255, 255, 255)
+                    and blk_px == (15, 15, 15)
+                    and grid_out.exists()
+                    and len(mf_list) == 2
+                    and all(Path(it["path"]).exists() for it in mf_list)
+                )
+                if not ok_14:
+                    ext_crop_detail = f"red_px={red_px} blk_px={blk_px} mf={len(mf_list)}"
+            else:
+                ext_crop_detail = f"rc=({c_nr},{c_gr},{c_mf})"
+    except Exception as exc:
+        ext_crop_detail = str(exc)
+    rep.add("crop_image 去红笔/网格/manifest 批处理校验", PASS if ok_14 else FAIL, ext_crop_detail)
+
+    # 15) render_pdf.py 答题框美化 + --strict-images 阻断校验
+    ok_15 = False
+    ab_detail = ""
+    try:
+        import render_pdf as rp_mod2  # noqa: E402
+
+        ab_md = "\n\n".join([
+            "> 姓名：＿＿＿＿　　日期：＿＿＿＿",
+            "## 一、解决问题（共 2 题）",
+            "### 1.",
+            "小明买了 5 支铅笔，每支 2 元，一共多少元？",
+            "> 解：\n>\n> 　\n>\n> 答：＿＿＿＿＿＿＿＿＿＿",
+            "### 2.",
+            "请画一条 4 厘米长的线段。",
+            "> 画一画：\n>\n> 　",
+            "![缺失图](not_exist_12345.png)",
+        ])
+        h_ab = rp_mod2.build_html(ab_md, base_dir=tmp)
+        strict_failed = False
+        try:
+            rp_mod2.build_html(ab_md, base_dir=tmp, strict_images=True)
+        except ValueError:
+            strict_failed = True
+        ok_15 = (
+            h_ab.count('class="answer-box"') == 2
+            and h_ab.count("<blockquote>") == 1
+            and "姓名：" in h_ab
+            and strict_failed
+        )
+        if not ok_15:
+            ab_detail = (
+                f"answer_box={h_ab.count('class=\"answer-box\"')} "
+                f"plain_bq={h_ab.count('<blockquote>')} strict={strict_failed}"
+            )
+    except Exception as exc:
+        ab_detail = str(exc)
+    rep.add("render_pdf 答题框美化与缺失配图严格阻断校验", PASS if ok_15 else FAIL, ab_detail)
+
+    # 16) mistake_bank.py export --redo 按题型分组与差异化留白校验
+    ok_16 = False
+    grp_detail = ""
+    try:
+        c_gp, _ = run([
+            sys.executable, str(SCRIPTS / "profile.py"), "add",
+            "--id", "grp_test", "--nickname", "分组宝", "--enrollment-year", "2024",
+        ], env=env)
+        gp_items = [
+            ("填空", "1 个十和 2 个一是（　　）"),
+            ("应用题", "小红有 5 个苹果，妈妈又给了 3 个，现在有几个？"),
+            ("操作", "请在下面画一条 4 厘米长的线段。"),
+        ]
+        gp_add_ok = c_gp == 0
+        for qt, st in gp_items:
+            rc, _ = run([
+                sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+                "--child", "分组宝", "--subject", "math", "--qtype", qt, "--stem", st,
+            ], env=env)
+            gp_add_ok = gp_add_ok and (rc == 0)
+        gp_md = tmp / "grp_redo.md"
+        c_ge, _ = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+            "--child", "分组宝", "--redo", "-o", str(gp_md), "--md-only",
+        ], env=env)
+        if gp_add_ok and c_ge == 0 and gp_md.exists():
+            gt = gp_md.read_text(encoding="utf-8")
+            import validate_redo_md as vrd_mod2  # noqa: E402
+
+            vrd_gp = vrd_mod2.validate_redo_markdown(gt, base_dir=tmp)
+            idx_fill = gt.find("## 一、填空题")
+            idx_op = gt.find("## 二、操作与作图")
+            idx_solve = gt.find("## 三、解决问题")
+            fill_seg = gt[idx_fill:idx_op] if 0 <= idx_fill < idx_op else ""
+            op_seg = gt[idx_op:idx_solve] if 0 <= idx_op < idx_solve else ""
+            solve_seg = gt[idx_solve:] if idx_solve >= 0 else ""
+            ok_16 = (
+                0 <= idx_fill < idx_op < idx_solve
+                and "### 1." in fill_seg and "### 1." in op_seg and "### 1." in solve_seg
+                and "> 解：" not in fill_seg
+                and "> 画一画：" in op_seg
+                and "> 解：" in solve_seg and "> 答：＿＿" in solve_seg
+                and vrd_gp["ok"]
+            )
+            if not ok_16:
+                grp_detail = f"pos=({idx_fill},{idx_op},{idx_solve}) vrd={vrd_gp}"
+        else:
+            grp_detail = f"add={gp_add_ok} rc={c_ge}"
+    except Exception as exc:
+        grp_detail = str(exc)
+    rep.add("错题重做卷按题型分组与差异化留白校验", PASS if ok_16 else FAIL, grp_detail)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

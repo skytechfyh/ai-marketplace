@@ -668,7 +668,105 @@ _ANSWER_LAYOUT_DIRECTIVES = (
 )
 
 
-def _build_redo_md(title: str, rows: list[dict], workspace_mm: int, *, pure_md: bool = False) -> str:
+_CANONICAL_QTYPE_MAP: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("口算", "算一算", "直接写出得数", "直接写得数", "计算题", "口算题"), "计算题"),
+    (("填空", "填空题"), "填空题"),
+    (("选择", "选择题"), "选择题"),
+    (("判断", "判断题"), "判断题"),
+    (("看图列式", "看图列式计算"), "看图列式"),
+    (("操作", "操作题", "画图", "画图题", "按要求做一做", "操作与作图"), "操作与作图"),
+    (("应用题", "解决问题", "解答题"), "解决问题"),
+    (("拓展提优", "思维拓展", "附加题"), "拓展提优"),
+)
+_QTYPE_ORDER: dict[str, int] = {
+    "计算题": 10,
+    "填空题": 20,
+    "选择题": 30,
+    "判断题": 40,
+    "看图列式": 50,
+    "操作与作图": 60,
+    "解决问题": 70,
+    "拓展提优": 80,
+    "综合题": 999,
+}
+_INLINE_ANSWER_QTYPES = {"填空题", "选择题", "判断题", "计算题"}
+_CN_NUMS = ("零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+
+
+def _to_cn_num(n: int) -> str:
+    if 1 <= n <= 10:
+        return _CN_NUMS[n]
+    if 11 <= n <= 19:
+        return f"十{_CN_NUMS[n - 10]}"
+    if 20 <= n <= 99:
+        tens, ones = divmod(n, 10)
+        return f"{_CN_NUMS[tens]}十" if ones == 0 else f"{_CN_NUMS[tens]}十{_CN_NUMS[ones]}"
+    return str(n)
+
+
+def canonical_question_type(qtype: str | None) -> str:
+    """将题型同义名归并为标准大题名称；空值归为「综合题」。"""
+    raw = str(qtype or "").strip()
+    if not raw:
+        return "综合题"
+    norm = re.sub(r"\s+", "", raw).lower()
+    for aliases, canonical in _CANONICAL_QTYPE_MAP:
+        for a in aliases:
+            an = re.sub(r"\s+", "", a).lower()
+            if norm == an or an in norm or (len(norm) >= 2 and norm in an):
+                return canonical
+    return raw
+
+
+def _append_redo_item(
+    lines: list[str],
+    m: dict,
+    heading: str,
+    qtype_canonical: str,
+    workspace_mm: int,
+    *,
+    pure_md: bool,
+    group_by: str,
+) -> None:
+    stem_str = str(m.get("stem") or "").strip()
+    stem_lines = stem_str.splitlines() or [""]
+    lines.append(f"### {heading}")
+    lines.append("")
+    for sl in stem_lines:
+        lines.append(sl)
+    if m.get("image"):
+        lines.append("")
+        lines.append(f"![原题配图]({m['image']})")
+    has_layout = any(tok in stem_str for tok in _ANSWER_LAYOUT_DIRECTIVES)
+    needs_workspace = workspace_mm > 0 and not has_layout and (
+        group_by == "none" or qtype_canonical not in _INLINE_ANSWER_QTYPES
+    )
+    if needs_workspace:
+        lines.append("")
+        if pure_md:
+            if qtype_canonical == "操作与作图":
+                lines.append("> 画一画：")
+                lines.append(">")
+                lines.append("> 　")
+            else:
+                lines.append("> 解：")
+                lines.append(">")
+                lines.append("> 　")
+                lines.append(">")
+                lines.append("> 答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿")
+        else:
+            lines.append(f"{{{{workspace h={workspace_mm}}}}}")
+    lines.append("")
+
+
+def _build_redo_md(
+    title: str,
+    rows: list[dict],
+    workspace_mm: int,
+    *,
+    pure_md: bool = False,
+    group_by: str = "type",
+) -> str:
     if pure_md:
         meta_line = f"> 姓名：＿＿＿＿　　日期：＿＿＿＿　　用时：＿＿分钟　　共 {len(rows)} 题"
     else:
@@ -686,33 +784,66 @@ def _build_redo_md(title: str, rows: list[dict], workspace_mm: int, *, pure_md: 
         lines.append("暂无符合条件的错题记录。")
         return "\n".join(lines).rstrip() + "\n"
 
-    by_subj: dict[str, list[dict]] = {}
+    if group_by == "none":
+        by_subj: dict[str, list[dict]] = {}
+        for m in rows:
+            by_subj.setdefault(m.get("subject", "other"), []).append(m)
+        qno = 1
+        for subj, items in by_subj.items():
+            label = SUBJECT_LABELS.get(subj, subj)
+            lines.append(f"## {label}（共 {len(items)} 题）")
+            lines.append("")
+            for idx, m in enumerate(items):
+                _append_redo_item(
+                    lines,
+                    m,
+                    f"第 {qno} 题",
+                    canonical_question_type(m.get("question_type")),
+                    workspace_mm,
+                    pure_md=pure_md,
+                    group_by=group_by,
+                )
+                qno += 1
+                if pure_md and idx < len(items) - 1:
+                    lines.append("---")
+                    lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    subjects = []
     for m in rows:
-        by_subj.setdefault(m.get("subject", "other"), []).append(m)
-    qno = 1
-    for subj, items in by_subj.items():
-        label = SUBJECT_LABELS.get(subj, subj)
-        lines.append(f"## {label}（共 {len(items)} 题）")
+        s = m.get("subject", "other")
+        if s not in subjects:
+            subjects.append(s)
+    multi_subj = len(subjects) > 1
+
+    grouped: dict[tuple[str, str], list[dict]] = {}
+    for m in rows:
+        subj = m.get("subject", "other")
+        qt = canonical_question_type(m.get("question_type"))
+        grouped.setdefault((subj, qt), []).append(m)
+
+    subj_rank = {s: idx for idx, s in enumerate(subjects)}
+    ordered_keys = sorted(
+        grouped.keys(),
+        key=lambda k: (subj_rank.get(k[0], 99), _QTYPE_ORDER.get(k[1], 500), k[1]),
+    )
+    for sec_idx, (subj, qt) in enumerate(ordered_keys, 1):
+        items = grouped[(subj, qt)]
+        cn_no = _to_cn_num(sec_idx)
+        subj_label = SUBJECT_LABELS.get(subj, subj)
+        sec_heading = f"{cn_no}、{subj_label} · {qt}" if multi_subj else f"{cn_no}、{qt}"
+        lines.append(f"## {sec_heading}（共 {len(items)} 题）")
         lines.append("")
         for idx, m in enumerate(items):
-            stem_str = str(m.get("stem") or "").strip()
-            stem_lines = stem_str.splitlines() or [""]
-            lines.append(f"### 第 {qno} 题")
-            lines.append("")
-            for sl in stem_lines:
-                lines.append(sl)
-            qno += 1
-            if m.get("image"):
-                lines.append("")
-                lines.append(f"![原题配图]({m['image']})")
-            has_layout = any(tok in stem_str for tok in _ANSWER_LAYOUT_DIRECTIVES)
-            if workspace_mm > 0 and not has_layout:
-                lines.append("")
-                if pure_md:
-                    lines.append("答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿")
-                else:
-                    lines.append(f"{{{{workspace h={workspace_mm}}}}}")
-            lines.append("")
+            _append_redo_item(
+                lines,
+                m,
+                f"{idx + 1}.",
+                qt,
+                workspace_mm,
+                pure_md=pure_md,
+                group_by=group_by,
+            )
             if pure_md and idx < len(items) - 1:
                 lines.append("---")
                 lines.append("")
@@ -774,8 +905,8 @@ def cmd_export(args) -> int:
 
     if args.redo:
         title = args.title or f"{c['nickname']}的错题重做卷"
-        md_text = _build_redo_md(title, rows, args.workspace_mm, pure_md=True)
-        pdf_md_text = _build_redo_md(title, rows, args.workspace_mm, pure_md=False)
+        md_text = _build_redo_md(title, rows, args.workspace_mm, pure_md=True, group_by=args.group_by)
+        pdf_md_text = _build_redo_md(title, rows, args.workspace_mm, pure_md=False, group_by=args.group_by)
     else:
         title = args.title or f"{c['nickname']}的错题本"
         lines = [
@@ -913,7 +1044,8 @@ def build_parser() -> argparse.ArgumentParser:
     px.add_argument("--due", action="store_true", help="仅导出今日到期错题")
     px.add_argument("--redo", action="store_true", help="纯题重做卷模式：去除答案/状态/错因，自动留作答空白")
     px.add_argument("--title", default=None, help="自定义文档标题")
-    px.add_argument("--workspace-mm", type=int, default=24, help="--redo 模式下作答留白高度（毫米，0 关闭）")
+    px.add_argument("--group-by", choices=["type", "none"], default="type", help="--redo 模式分组方式：type 按题型分组（默认），none 按学科平铺")
+    px.add_argument("--workspace-mm", type=int, default=40, help="--redo 模式下应用/解答/操作题作答留白高度（毫米，默认 40，0 关闭）")
     px.add_argument("--all", action="store_true", help="包含已掌握的错题")
     px.add_argument("--type", "--include-type", dest="type", default=None, help="仅导出匹配题型（逗号分隔，支持同义词）")
     px.add_argument("--exclude-type", default=None, help="排除匹配题型（逗号分隔，如 算一算,口算）")

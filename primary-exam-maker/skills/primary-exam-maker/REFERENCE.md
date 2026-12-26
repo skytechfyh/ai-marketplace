@@ -129,16 +129,23 @@ python3 -I "$SKILL_DIR/scripts/plan_kp_drill.py" --subject english --grade 3 --t
 ## 3E. 错题定向专项（F1）与起始诊断卷流程
 
 ### 拍照错题原题摘录（纯题无答案重做单）
-家长仅需把照片错题原样摘出放到新文档、不要答案/批改且不出变式时，**不走 `validate_exam.py` / `render_exam.py`**：
-1. 读图按红叉/圈画/指定题号提取原题；看不清处标 `[待核对]`，**剥离**手写答案、红笔批改、分数与姓名/班级/学校。支持按题型排除/筛选（如跳过 `算一算/口算`），若档案设了 `mistake_exclude_types` 则自动遵循，并汇报跳过题数。
-2. 复杂插图用 `scripts/crop_image.py` 裁剪（优先 Pillow 支持 EXIF 纠偏与 `--print-clean` 去灰底，无 Pillow 时自动降级 macOS `sips`）：
+家长仅需把照片错题原样摘出放到新文档、不要答案/批改且不出变式时，**不走 `validate_exam.py` / `render_exam.py`，但必须通过 `validate_redo_md.py` 门禁**，且严格分离「孩子重做单」与「家长汇报」：
+1. **识别与剥离**：按红叉/圈画/指定题号提取原题，**剥离**手写答案、红笔批改、分数与姓名/班级/学校。**模糊/批改存疑题目不进入孩子重做单**，统一输出到对话汇报或独立 `<名称>_家长核对清单.md`，家长确认后再补入。跳过的大题与题数仅在对话中汇报。
+2. **配图强制裁剪**：简单表格转 Markdown 表格、简单几何/钟表/条形图用 `{{fig_...}}`；复杂原卷插图必须用 `scripts/crop_image.py` 裁剪（优先 Pillow 支持 EXIF 纠偏、`--grid` 坐标网格、`--remove-red` 去红笔、`--print-clean` 去灰底，`--manifest` 支持跨多图批处理；无 Pillow 时自动降级 macOS `sips`）：
    ```bash
-   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --info
-   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --box 0.1,0.2,0.5,0.45 --pad 0.01 --print-clean -o q1.png
-   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --crop q1=0.1,0.2,0.5,0.4 --crop q2=0.1,0.5,0.5,0.7 -o crops/
+   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --grid -o photo_grid.png
+   python3 "$SKILL_DIR/scripts/crop_image.py" photo.jpg --box 0.1,0.2,0.5,0.45 --pad 0.01 --remove-red --print-clean -o crops/q1.png
+   python3 "$SKILL_DIR/scripts/crop_image.py" --manifest crops.json -o crops/
    ```
-3. 整理为**纯标准 Markdown**（禁用 `{{blank}}`/`{{workspace}}`/`<div class="meta">` 及 4 空格缩进；用 `### 1.` + 顶格段落、`![原题配图](q1.png)`）；支持**原卷方框风**（`□ ○ □ ＝ □`，PDF 自动放大为 `10×7.5mm`/`6.5mm`）和**通用宽横线风**（`＿＿＿ ○ ＿＿＿ ＝ ＿＿＿`，直打可写且 PDF 自动转平滑实线），直接用 `render_pdf.py` 导出 A4 PDF（图片自动内联 data URI，>8MB 用 `file://`）。
-4. 需入库复练时，`mistake_bank.py add` 的 `--wrong-answer`/`--correct-answer` 可留空（可传 `--image`/`--qtype`）；再用 `export --redo` 按需排除题型重导。
+   严禁写「图见原卷 pXX」等占位语。
+3. **纯标准 Markdown 排版**：顶部仅留 `# 标题` + `> 姓名：＿＿＿  日期：＿＿＿  用时：＿＿分钟`；禁写来源路径、整理口径、跳过统计、照片页码（`p66`）、原卷名、原大题号、`{{blank}}`/`{{workspace}}`/`<div class="meta">` 及 4 空格缩进。按标准中文大题分组（如 `## 一、填空题`、`## 二、解决问题`），组内从 `### 1.` 连续编号并配 `![原题配图](crops/q1.png)`。应用题/拓展提优/操作题须写标准答题引用块（`> 解：` / `> 　` / `> 答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿`，画图题用 `> 画一画：`），`render_pdf.py` 自动美化为 `40mm` 虚线答题框。
+4. **校验门禁与渲染 PDF**：
+   ```bash
+   python3 "$SKILL_DIR/scripts/validate_redo_md.py" <重做单.md>
+   python3 "$SKILL_DIR/scripts/render_pdf.py" <重做单.md> --strict-images
+   ```
+   （`--strict-images` 遇到缺失或空配图直接阻断退出。）
+5. **入库与重导**：`mistake_bank.py add` 的 `--wrong-answer`/`--correct-answer` 可留空（可传 `--image`/`--qtype`）；`export --redo` 默认 `--group-by type`（按标准题型分组、组内从 `1.` 编号）且 `--workspace-mm 40`（仅对应用/拓展/操作/综合题留答题区，填空/选择/判断不加多余大框）。
 
 ### 错题定向（F1：文字列题 + 图片识别 + 错题库持久化）
 1. **识别**：图片/PDF/doc/MD 由 Claude 读图或读文件提取；红叉/红笔订正用来判断错题与孩子答案；辨认不清写“待确认”，不猜。

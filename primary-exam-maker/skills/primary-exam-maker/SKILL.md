@@ -36,11 +36,14 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 - **整卷（单元/期中/期末）**：运行 `python3 "$SKILL_DIR/scripts/plan_exam.py" --subject <math|chinese|english> --grade <2|3> --term <up|down> --kind <unit|midterm|final> [--units 1,2] [--difficulty basic|standard|advanced]`，按输出的大题结构、分值、可用知识点与字词范围出题；不要凭记忆编模板。
 - **专项练习（题型 / 知识点 / 错题）必须先向家长确认题数**，不要替家长决定。
 - **知识点专项**：先运行 `python3 "$SKILL_DIR/scripts/plan_kp_drill.py" --subject ... --grade ... --term ... --kp <知识点ID> --count <题数>`，按输出的“理解→基础练→变式→综合”梯度与错因出题。
-- **拍照错题原题摘录（纯题重做文档，无需答案、不出变式）**：家长只要把照片里的错题原样摘出放到新文档、不要照片里的答案/批改也不需要变式题时走此分支。
-  1. 直接读图识别错题（依据红叉/圈画/订正痕迹或指定题号；辨认不清标 `[待核对]`，不臆造），**彻底剥离**手写答案、红笔批改、分数及姓名/班级/学校。支持**按大题/题型过滤**（排除如 `算一算/口算/直接写出得数/抄写`，或只摘 `填空/解决问题`）；若孩子档案配置了 `mistake_exclude_types`（`profile.py update <称呼> --exclude-types "算一算,口算"`）则自动遵循。完成后须明确汇报「已按题型跳过」的大题与题数，避免家长误以为漏看。
-  2. 纯文字/算式直接转录；简单几何/钟表/统计图用 `{{fig_...}}` 重绘；复杂原卷插图用 `python3 "$SKILL_DIR/scripts/crop_image.py" <照片> --box x1,y1,x2,y2 --pad 0.01 --print-clean -o <图.png>` 裁剪（批量可重复传 `--crop name=x1,y1,x2,y2 -o <目录>`）。
-  3. 整理为 **100% 纯标准 Markdown**（严禁写入 `{{blank}}`、`{{workspace}}`、`<div class="meta">` 等内部渲染指令/HTML，也不要在列表项下做 4 空格缩进嵌套；用 `### 1.` 标题 + 顶格段落与 `![原题配图](图.png)`），作答空位同时支持两种纯 Markdown 写法（避免半角 `_` 触发斜体/加粗）：① **原卷方框风**（`□ ○ □ ＝ □（　　）`，`render_pdf.py` 转 PDF 时自动放大为 `10×7.5mm` 方框与 `6.5mm` 圆圈）；② **通用宽横线风**（`＿＿＿ ○ ＿＿＿ ＝ ＿＿＿（　　）` 或 `＿＿＿＿＿＿`，任意 Markdown 编辑器直接打印也够写，转 PDF 时自动转为平滑实线并放大圆圈）。直接落盘 `.md` 或运行 `python3 "$SKILL_DIR/scripts/render_pdf.py" <重做单.md>` 输出无答案 A4 PDF（自动内联本地配图；**不走 `validate_exam.py`，不强制建档，不强制填答案，不生成答案卷**）。
-  4. 可选持久化：若家长想长期跟踪，顺手用 `mistake_bank.py add` 入库（`--wrong-answer`/`--correct-answer` 可留空，配图传 `--image`，题型传 `--qtype`），后续用 `mistake_bank.py export --child <称呼> --redo [--ids ...] [--type ...|--exclude-type ...|--no-default-exclude]` 随时重导纯净无答案重做卷。
+- **拍照错题原题摘录（纯题重做文档，无需答案、不出变式）**：家长只要把照片里的错题原样摘出放到新文档、不要照片里的答案/批改也不需要变式题时走此分支。**严格分离「孩子重做单」与「家长整理汇报」**：
+  1. 读图识别错题（依据红叉/圈画/订正痕迹或指定题号），**彻底剥离**手写答案、红笔批改、分数及姓名/班级/学校。**模糊/批改存疑题目一律不放入孩子重做单**，统一在对话汇报中列出（较多时另建独立的 `<名称>_家长核对清单.md`），经家长确认后再补入。支持按大题/题型过滤（若档案配置了 `mistake_exclude_types` 则自动遵循），跳过的题数与位置**只在对话汇报中说明**，严禁写入孩子重做单。
+  2. **配图零丢失**：纯文字/算式直接转录；简单表格直接转 Markdown 表格；简单几何/钟表/统计图用 `{{fig_...}}` 重绘；复杂原卷插图**必须**用 `crop_image.py` 裁剪内嵌（定位不准先 `--grid` 生成坐标网格预览，再 `--remove-red --print-clean` 去红笔与灰底；多图用 `--manifest crops.json` 跨图批量裁剪到 `crops/`）。**严禁**写「图见原卷 pXX」等文字占位。
+  3. **孩子重做单排版（100% 纯标准 Markdown）**：顶部只留 `# 标题` + 简短学生信息栏（`姓名 / 日期 / 用时`），**禁止写入**来源路径、整理口径、跳过统计、照片页码（如 `p66`）、原卷名、原大题/小题号及文末统计表。**必须按标准题型分组**（数学默认：`一、填空题` → `二、选择题` → `三、判断题` → `四、看图列式` → `五、操作与作图` → `六、解决问题` → `七、拓展提优`，只保留有题大题），组内从 `### 1.` 起连续编号，顶格段落配 `![原题配图](crops/xxx.png)`；禁写 `{{blank}}`、`{{workspace}}`、`<div class="meta">` 及 4 空格缩进。
+     - 行内空位支持**原卷方框风**（`□ ○ □ ＝ □（　　）`）和**通用宽横线风**（`＿＿＿ ○ ＿＿＿ ＝ ＿＿＿（　　）`）。
+     - **应用题/拓展提优/操作题必须留答题空档**：用标准引用块（`> 解：` / `> 　` / `> 答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿`，画图题用 `> 画一画：`），`render_pdf.py` 会自动美化为 `40mm` 虚线答题框并防止跨页撕裂。
+  4. **强制门禁与出 PDF**：落盘 `.md` 后**必须先跑** `python3 "$SKILL_DIR/scripts/validate_redo_md.py" <重做单.md>`（有 ERROR 先修正），再运行 `python3 "$SKILL_DIR/scripts/render_pdf.py" <重做单.md> --strict-images` 输出无答案 A4 PDF（自动内联本地配图且缺图即阻断；**不走 `validate_exam.py`，不强制建档，不强制填答案，不生成答案卷**）。
+  5. 可选持久化：若家长想长期跟踪，顺手用 `mistake_bank.py add` 入库（`--wrong-answer`/`--correct-answer` 可留空，配图传 `--image`，题型传 `--qtype`），后续用 `mistake_bank.py export --child <称呼> --redo [--group-by type|none] [--workspace-mm 40] [--ids ...] [--type ...|--exclude-type ...|--no-default-exclude]` 随时重导按题型分组的纯净无答案重做卷。
 - **错题定向专项（出变式巩固卷）**：收到文字或图片错题且家长需要同构/迁移变式巩固时，先列出“题干 / 孩子错答 / 正确答案 / 错因”，**等家长确认后再出题**；确认后顺手用 `mistake_bank.py add` 写入该孩子的错题库（`~/.primary-exam/children/<id>/mistakes.json`）。
 - **错题复习 / 错题本抽题**：先运行 `python3 "$SKILL_DIR/scripts/mistake_bank.py" due --child <称呼>` 查看到期错题再出变式。
 
