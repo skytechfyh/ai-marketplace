@@ -1567,10 +1567,13 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                 sys.executable, str(SCRIPTS / "crop_image.py"), str(src_a),
                 "--grid", "-o", str(grid_out),
             ], env=env)
-            c_mf, o_mf = run([
+            mf_env = os.environ.copy()
+            mf_env.update(env)
+            mf_proc = subprocess.run([
                 sys.executable, str(SCRIPTS / "crop_image.py"),
                 "--manifest", str(manifest_path), "-o", str(manifest_out_dir),
-            ], env=env)
+            ], env=mf_env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            c_mf, o_mf = mf_proc.returncode, mf_proc.stdout
             if c_nr == 0 and c_gr == 0 and c_mf == 0:
                 cleaned = Image.open(no_red_out).convert("RGB")
                 red_px = cleaned.getpixel((5, 10))
@@ -1579,6 +1582,7 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                 ok_14 = (
                     red_px == (255, 255, 255)
                     and blk_px == (15, 15, 15)
+                    and "WARN: --remove-red" in (mf_proc.stderr or "")
                     and grid_out.exists()
                     and len(mf_list) == 2
                     and all(Path(it["path"]).exists() for it in mf_list)
@@ -1680,6 +1684,518 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
     except Exception as exc:
         grp_detail = str(exc)
     rep.add("错题重做卷按题型分组与差异化留白校验", PASS if ok_16 else FAIL, grp_detail)
+
+    # 17) v0.9.0 新增矢量指令、JSON figure / stem SVG 校验与 render_pdf SVG 内联
+    ok_17 = False
+    fig17_detail = ""
+    try:
+        import directives as dir_mod2  # noqa: E402
+        import render_pdf as rp_mod3  # noqa: E402
+        import validate_exam as ve_mod2  # noqa: E402
+
+        def _raises_val(fn) -> bool:
+            try:
+                fn()
+            except ValueError:
+                return True
+            return False
+
+        svg_c_empty = dir_mod2.fig_counter()
+        svg_c_beads = dir_mod2.fig_counter(beads="2,0,3")
+        err_c = _raises_val(lambda: dir_mod2.fig_counter(beads="10,0,0"))
+
+        svg_t_one = dir_mod2.fig_target(hits="100:2,10:1")
+        svg_t_grp = dir_mod2.fig_target(group="丽丽@100:2,10:3,1:1|萌萌@100:3,10:0,1:4")
+        err_t = _raises_val(lambda: dir_mod2.fig_target(hits="50:1"))
+
+        svg_p = dir_mod2.fig_pattern(seq="smile_w*3,smile_g*2", blank="2")
+        err_p = _raises_val(lambda: dir_mod2.fig_pattern(seq="unknown_x"))
+
+        svg_d = dir_mod2.fig_dotarray(rows="6", cols="7", split_col="5")
+        err_d = _raises_val(lambda: dir_mod2.fig_dotarray(rows="20", cols="7"))
+
+        svg_nl = dir_mod2.fig_numline(min="0", max="49", step="7", subticks="7", jumps="0:7:4")
+
+        # validate_exam: figure: {"type": "target", ...} 与 stem 内联 ![图](figures/x.svg)
+        fig_dir = tmp / "figures"
+        fig_dir.mkdir(exist_ok=True)
+        svg_file = fig_dir / "x.svg"
+        svg_file.write_text(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'>"
+            "<circle cx='10' cy='10' r='8' fill='#fff' stroke='#000'/></svg>",
+            encoding="utf-8",
+        )
+        ex17 = {
+            "schema": 1,
+            "exam_id": "20261226-fig17-test",
+            "created_at": "2026-12-26",
+            "child": {"id": "fig17", "nickname": "图图", "grade": 2, "term": "上"},
+            "subject": "math",
+            "kind": "topic",
+            "title": "二年级数学上册 · 图形测试",
+            "scope": {"grade": 2, "term": "up", "units": [1], "textbook_edition": "苏教版"},
+            "difficulty_level": "standard",
+            "total_points": 10,
+            "suggested_minutes": 10,
+            "sections": [{
+                "id": "s1",
+                "name": "一、看图题",
+                "points": 10,
+                "items": [
+                    {
+                        "id": "q1",
+                        "stem": "看靶盘算得分。",
+                        "type": "看图列式",
+                        "points": 5,
+                        "unit": 1,
+                        "ability": "掌握",
+                        "tier": "基础",
+                        "answer": "231",
+                        "scoring_rules": "算对得 5 分。",
+                        "hint": "分别数出 100 环、10 环和 1 环。",
+                        "figure": {"type": "target", "rings": "100,10,1", "hits": "100:2,10:3,1:1"},
+                    },
+                    {
+                        "id": "q2",
+                        "stem": "观察下面的图回答问题。\n![图](figures/x.svg)",
+                        "type": "看图列式",
+                        "points": 5,
+                        "unit": 1,
+                        "ability": "理解",
+                        "tier": "基础",
+                        "answer": "1",
+                        "scoring_rules": "答对得 5 分。",
+                        "hint": "数一数圆形个数。",
+                    },
+                ],
+            }],
+        }
+        ve_errs, _ = ve_mod2.validate_exam(ex17)
+        html_svg = rp_mod3.build_html("![图](figures/x.svg)", base_dir=tmp, strict_images=True)
+
+        ok_17 = (
+            "<svg" in svg_c_empty
+            and svg_c_beads.count("<ellipse") == 5
+            and err_c
+            and "<svg" in svg_t_one
+            and "丽丽" in svg_t_grp and "萌萌" in svg_t_grp
+            and err_t
+            and svg_p.count("stroke-dasharray") == 2
+            and err_p
+            and svg_d.count("<circle") == 42
+            and "stroke-dasharray" in svg_d
+            and err_d
+            and svg_nl.count(" Q ") == 4
+            and not ve_errs
+            and "data:image/svg+xml;base64," in html_svg
+        )
+        if not ok_17:
+            fig17_detail = (
+                f"ell={svg_c_beads.count('<ellipse')} errs=({err_c},{err_t},{err_p},{err_d}) "
+                f"dots={svg_d.count('<circle')} jumps={svg_nl.count(' Q ')} "
+                f"ve={ve_errs} b64={'data:image/svg+xml;base64,' in html_svg}"
+            )
+    except Exception as exc:
+        fig17_detail = str(exc)
+    rep.add("v0.9.0 新增矢量指令/SVG 内联/figure 校验", PASS if ok_17 else FAIL, fig17_detail)
+
+    # 18) generate_figure.py prompt / generate --dry-run / compose
+    ok_18 = False
+    gf_detail = ""
+    try:
+        import generate_figure as gf_mod  # noqa: E402
+
+        presets_ok = True
+        for pr in ("lineart", "icon", "redraw", "preserve-ratio", "scene"):
+            rc_p, out_p = run([
+                sys.executable, str(SCRIPTS / "generate_figure.py"),
+                "prompt", "--desc", "一只小青蛙", "--preset", pr, "--json",
+            ], env=env)
+            if rc_p != 0:
+                presets_ok = False
+                gf_detail = f"prompt {pr} rc={rc_p}"
+                break
+            pj = json.loads(out_p)
+            if not pj.get("prompt") or not pj.get("verify_checklist"):
+                presets_ok = False
+                gf_detail = f"prompt {pr} empty fields"
+                break
+
+        dry_env = {k: v for k, v in env.items() if k not in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")}
+        rc_dr, out_dr = run([
+            sys.executable, str(SCRIPTS / "generate_figure.py"),
+            "generate", "--desc", "测试线稿", "--preset", "lineart", "--dry-run",
+            "-o", str(tmp / "dry_out.png"),
+        ], env=dry_env)
+        dry_ok = (rc_dr == 0) and json.loads(out_dr).get("dry_run") is True
+
+        comp_ok = False
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            comp_ok = gf_mod.expand_sequence("a*2,b*3", {"a", "b"}) == ["a", "a", "b", "b", "b"]
+        else:
+            icon_a = tmp / "icon_a.png"
+            icon_b = tmp / "icon_b.png"
+            ia = Image.new("RGB", (60, 60), (255, 255, 255))
+            ImageDraw.Draw(ia).ellipse([10, 10, 50, 50], fill=(0, 0, 0))
+            ia.save(icon_a)
+            ib = Image.new("RGB", (60, 60), (255, 255, 255))
+            ImageDraw.Draw(ib).rectangle([10, 10, 50, 50], fill=(0, 0, 0))
+            ib.save(icon_b)
+            comp_out = tmp / "comp_out.png"
+            rc_c, out_c = run([
+                sys.executable, str(SCRIPTS / "generate_figure.py"),
+                "compose",
+                "--item", f"a={icon_a}",
+                "--item", f"b={icon_b}",
+                "--seq", "a*2,b*3",
+                "--labels", "①,②,③,④,⑤",
+                "--frame", "--ellipsis", "--trim",
+                "-o", str(comp_out),
+            ], env=env)
+            if rc_c == 0 and comp_out.exists():
+                cj = json.loads(out_c)
+                comp_ok = cj.get("count") == 5 and cj.get("sequence") == ["a", "a", "b", "b", "b"]
+            else:
+                gf_detail = f"compose rc={rc_c} out={out_c[:200]}"
+
+        ok_18 = presets_ok and dry_ok and comp_ok
+        if not ok_18 and not gf_detail:
+            gf_detail = f"presets={presets_ok} dry={dry_ok} comp={comp_ok}"
+    except Exception as exc:
+        gf_detail = str(exc)
+    rep.add("generate_figure 提示词/dry-run/compose 拼排校验", PASS if ok_18 else FAIL, gf_detail)
+
+    # 19) crop_image.py --rotate / --auto-trim / --adaptive-clean / manifest 扩展字段
+    ok_19 = False
+    c19_detail = ""
+    try:
+        try:
+            from PIL import Image
+        except ImportError:
+            ok_19 = True
+            c19_detail = "无 Pillow 环境，跳过"
+        else:
+            src19 = tmp / "src19.png"
+            W19, H19 = 60, 40
+            im19 = Image.new("RGB", (W19, H19), (255, 255, 255))
+            px19 = im19.load()
+            for y in range(H19):
+                for x in range(W19):
+                    if x < 4 or x >= W19 - 4 or y < 4 or y >= H19 - 4:
+                        px19[x, y] = (10, 10, 10)  # 四周 4px 黑边
+                    else:
+                        bg = 150 + int(70 * (x - 4) / max(1, W19 - 9))  # 渐变阴影背景
+                        px19[x, y] = (bg, bg, bg)
+            for x in range(12, 48):
+                px19[x, 20] = (10, 10, 10)  # 中间黑线
+                px19[x, 21] = (10, 10, 10)
+            im19.save(src19)
+
+            rot_out = tmp / "c19_rot.png"
+            trim_out = tmp / "c19_trim.png"
+            adap_out = tmp / "c19_adap.png"
+            mf19_path = tmp / "c19_manifest.json"
+            mf19_dir = tmp / "c19_mf_out"
+            mf19_path.write_text(json.dumps({
+                "crops": [{
+                    "image": str(src19),
+                    "name": "cleaned",
+                    "box": [0, 0, 1, 1],
+                    "rotate": 90,
+                    "auto_trim": True,
+                    "adaptive_clean": True,
+                }]
+            }), encoding="utf-8")
+
+            c_r, _ = run([sys.executable, str(SCRIPTS / "crop_image.py"), str(src19), "--box", "0,0,1,1", "--rotate", "90", "-o", str(rot_out)], env=env)
+            c_t, _ = run([sys.executable, str(SCRIPTS / "crop_image.py"), str(src19), "--box", "0,0,1,1", "--auto-trim", "-o", str(trim_out)], env=env)
+            c_a, _ = run([sys.executable, str(SCRIPTS / "crop_image.py"), str(src19), "--box", "0,0,1,1", "--auto-trim", "--adaptive-clean", "-o", str(adap_out)], env=env)
+            c_m, o_m = run([sys.executable, str(SCRIPTS / "crop_image.py"), "--manifest", str(mf19_path), "-o", str(mf19_dir)], env=env)
+
+            if c_r == 0 and c_t == 0 and c_a == 0 and c_m == 0:
+                rot_sz = Image.open(rot_out).size
+                trim_im = Image.open(trim_out).convert("L")
+                adap_im = Image.open(adap_out).convert("L")
+                # auto-trim 应去掉四周黑边并明显缩小尺寸
+                trimmed_smaller = trim_im.size[0] < W19 and trim_im.size[1] < H19
+                corner_not_black = trim_im.getpixel((0, 0)) > 100
+                # adaptive-clean 应把阴影背景拉白 (>240)，同时保留中间黑线 (<80)
+                aw, ah = adap_im.size
+                bg_sample = adap_im.getpixel((max(0, aw // 4), max(0, ah // 4)))
+                line_min = min(adap_im.getpixel((aw // 2, y)) for y in range(ah))
+                mf_list = json.loads(o_m)
+                mf_im = Image.open(mf_list[0]["path"]).convert("L") if mf_list else None
+                ok_19 = (
+                    rot_sz == (H19, W19)
+                    and trimmed_smaller
+                    and corner_not_black
+                    and bg_sample > 240
+                    and line_min < 80
+                    and mf_im is not None
+                    and mf_im.size[0] < H19
+                    and mf_im.size[1] < W19
+                )
+                if not ok_19:
+                    c19_detail = (
+                        f"rot={rot_sz} trim={trim_im.size} corner={trim_im.getpixel((0, 0))} "
+                        f"bg={bg_sample} line_min={line_min} mf_sz={mf_im.size if mf_im else None}"
+                    )
+            else:
+                c19_detail = f"rc=({c_r},{c_t},{c_a},{c_m})"
+    except Exception as exc:
+        c19_detail = str(exc)
+    rep.add("crop_image 旋转/自动裁边/自适应去阴影/manifest 校验", PASS if ok_19 else FAIL, c19_detail)
+
+    # 20) render_pdf _enhance_fill_tables 自动撑高学生填空表且不误伤评分/计划/连线/纯数据/图片表
+    ok_20 = False
+    c20_detail = ""
+    try:
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import render_pdf as _rp
+
+        def _body(doc_html: str) -> str:
+            return doc_html.split("<body>", 1)[1]
+
+        h_empty = _body(_rp.build_html(
+            "| 交通工具 | 约坐 900 人 | 约坐 200 人 | 约坐 30 人 |\n"
+            "|---|---|---|---|\n"
+            "| | | | |\n"
+        ))
+        ok_empty = (
+            'class="fill-table"' in h_empty
+            and 'class="fill-row"' in h_empty
+            and 'class="fill-cell"' in h_empty
+            and "&nbsp;" in h_empty
+        )
+
+        h_mixed = _body(_rp.build_html(
+            "| 项目 | A | B |\n"
+            "|:---:|:---:|:---:|\n"
+            "| 名称 | | （　）元 |\n"
+        ))
+        ok_mixed = (
+            'class="fill-table"' in h_mixed
+            and 'class="fill-row"' in h_mixed
+            and "text-align: center" in h_mixed
+            and 'class="fill-cell">名称<' not in h_mixed
+            and h_mixed.count("fill-cell") == 2
+        )
+
+        h_data = _body(_rp.build_html(
+            "| 物品 | 铅笔 | 橡皮 |\n"
+            "|---|---|---|\n"
+            "| 单价 | 2元 | 3元 |\n"
+        ))
+        ok_data = "fill-table" not in h_data
+
+        h_img = _body(_rp.build_html(
+            '<table><tbody><tr><td><img src="data:image/png;base64,AA=="></td><td>A</td></tr></tbody></table>'
+        ))
+        ok_img = "fill-table" not in h_img
+
+        h_grading = _body(_rp.build_html(
+            '<div class="grading" markdown="1">\n\n'
+            "| 题号 | 满分 | 实得 |\n"
+            "|---|---|---|\n"
+            "| 第 1 题 | 5 | |\n\n"
+            "</div>\n"
+        ))
+        ok_grading = "fill-table" not in h_grading
+
+        h_other = _body(_rp.build_html(
+            '<table class="plan-table"><tbody><tr><td></td></tr></tbody></table>\n'
+            '<table class="lx-table"><tbody><tr><td></td></tr></tbody></table>\n'
+        ))
+        ok_other = "fill-table" not in h_other
+
+        ok_20 = ok_empty and ok_mixed and ok_data and ok_img and ok_grading and ok_other
+        if not ok_20:
+            c20_detail = (
+                f"empty={ok_empty} mixed={ok_mixed} data={ok_data} "
+                f"img={ok_img} grading={ok_grading} other={ok_other}"
+            )
+    except Exception as exc:
+        c20_detail = str(exc)
+    rep.add("render_pdf 填空表格自动撑高与排除保护", PASS if ok_20 else FAIL, c20_detail)
+
+    # 21) render_pdf _enhance_question_leads 仅包裹题头+可选导语+首图/首表且排除保护
+    ok_21 = False
+    c21_detail = ""
+    try:
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import render_pdf as _rp21
+
+        h_q = _rp21.build_html(
+            "## 四、解决问题\n\n"
+            "### 1. 三种交通工具\n\n"
+            "下面有三种交通工具。\n\n"
+            '<p><img src="data:image/png;base64,AA=="></p>\n\n'
+            "（1）填空\n\n"
+            "> 解：\n\n"
+            "### 2. 跳格\n\n"
+            '<div class="fig"><svg></svg></div>\n\n'
+            "每次跳几格？\n\n"
+            "### 3. 纯文字题\n\n"
+            "小明有 5 本书。\n\n"
+            "> 解：\n"
+        ).split("<body>", 1)[1]
+        parts_q = h_q.split('<div class="q-lead">')
+        lead1 = parts_q[1].split("</div>", 1)[0] if len(parts_q) > 1 else ""
+        lead2 = parts_q[2].split("</div>", 1)[0] if len(parts_q) > 2 else ""
+        seg2 = h_q.split("<h3>2. 跳格</h3>", 1)[1].split("<h3>3. 纯文字题</h3>", 1)[0] if "<h3>2. 跳格</h3>" in h_q and "<h3>3. 纯文字题</h3>" in h_q else ""
+        ok_wrap = (
+            h_q.count('<div class="q-lead">') == 2
+            and "<h2>四、解决问题</h2>" in parts_q[0]
+            and "<h3>1. 三种交通工具</h3>" in lead1
+            and "下面有三种交通工具。" in lead1
+            and "<img" in lead1
+            and "（1）填空" not in lead1
+            and "answer-box" not in lead1
+            and "<h3>2. 跳格</h3>" in lead2
+            and 'class="fig"' in lead2
+            and seg2.count("</div>") == 2
+            and "每次跳几格？" in seg2.rsplit("</div>", 1)[1]
+            and "<h3>3. 纯文字题</h3>" not in lead2
+        )
+
+        h_skip = _rp21.build_html(
+            '<h3 id="ans-day-1">1. Day 1</h3>\n\n'
+            '<p><img src="data:image/png;base64,AA=="></p>\n\n'
+            "### 复习目标\n\n"
+            '<p><img src="data:image/png;base64,AA=="></p>\n\n'
+            '<div class="guide-card">\n\n'
+            "<h3>1. 卡片</h3>\n\n"
+            '<p><img src="data:image/png;base64,AA=="></p>\n\n'
+            "</div>\n"
+        ).split("<body>", 1)[1]
+        ok_skip = '<div class="q-lead">' not in h_skip
+
+        ok_21 = ok_wrap and ok_skip
+        if not ok_21:
+            q_count = h_q.count('<div class="q-lead">')
+            c21_detail = f"wrap={ok_wrap} skip={ok_skip} count={q_count}"
+    except Exception as exc:
+        c21_detail = str(exc)
+    rep.add("render_pdf 题头与首图/首表防拆页与排除保护", PASS if ok_21 else FAIL, c21_detail)
+
+    # 22) render_pdf 符号比较/引用□/空括号与辅助校验增强
+    ok_22 = False
+    c22_detail = ""
+    try:
+        import io
+        import urllib.request as _ureq
+
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import generate_figure as _gf22
+        import render_pdf as _rp22
+        import validate_redo_md as _vr22
+
+        h_sym = _rp22.build_html(
+            "在○里填上“>”“<”或“=”。\n\n"
+            "54÷★ ○ 45÷★\n\n"
+            "a×3 ○ a×4\n"
+        ).split("<body>", 1)[1]
+        ok_op = (
+            h_sym.count('class="math-op"') == 2
+            and "在○里填" in h_sym
+        )
+
+        h_box = _rp22.build_html(
+            "47+□2，要使得数是七十多，□里应填（　）。\n\n"
+            "完成算式：□□-□□=35。\n"
+        ).split("<body>", 1)[1]
+        m_expr = re.search(
+            r'<span class="math-expr">((?:<span class="math-(?:box|op)"></span>|[^<])+)</span>',
+            h_box,
+        )
+        expr_inner = m_expr.group(1) if m_expr else ""
+        ok_box = (
+            h_box.count('class="math-box"') == 4
+            and bool(m_expr)
+            and expr_inner.count('class="math-box"') == 4
+            and "=35。" in expr_inner
+            and "47+□2" in h_box
+        )
+
+        h_paren = _rp22.build_html(
+            "结果是（　）和( )，不是（高铁）或（1）。\n"
+        ).split("<body>", 1)[1]
+        ok_paren = (
+            h_paren.count('class="paren-blank"') == 2
+            and h_paren.count('class="paren-gap"') == 2
+            and "（高铁）" in h_paren
+            and "（1）" in h_paren
+        )
+
+        vr_bad = _vr22.validate_redo_markdown(
+            "## 一、填空\n\n### 1. 排序\n\n按下面的顺序排列。\n\n### 2. 查表\n\n如下表所示。\n\n### 3. 观察\n\n看图列式。\n",
+            tmp,
+        )
+        vr_good = _vr22.validate_redo_markdown(
+            "## 一、填空\n\n### 1. 查表\n\n如下表所示。\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
+            tmp,
+        )
+        bad_errs = vr_bad.get("errors", [])
+        ok_vr = (
+            not vr_bad.get("ok")
+            and len(bad_errs) >= 3
+            and any("按下面的顺序" in e for e in bad_errs)
+            and any("如下表" in e for e in bad_errs)
+            and any("看图" in e for e in bad_errs)
+            and bool(vr_good.get("ok"))
+            and not vr_good.get("errors")
+            and not vr_good.get("warnings")
+        )
+
+        captured_req: list[object] = []
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.close()
+
+        orig_urlopen = _ureq.urlopen
+
+        def _fake_urlopen(req, timeout=120):
+            captured_req.append(req)
+            payload = json.dumps({
+                "candidates": [{
+                    "content": {
+                        "parts": [{"inlineData": {"data": "iVBORw0KGgo="}}]
+                    }
+                }]
+            }).encode("utf-8")
+            return _FakeResp(payload)
+
+        _ureq.urlopen = _fake_urlopen
+        try:
+            img_bytes = _gf22._call_gemini("test-secret", "gemini-test", "prompt", None, None)
+        finally:
+            _ureq.urlopen = orig_urlopen
+        req_obj = captured_req[0] if captured_req else None
+        ok_gem = (
+            req_obj is not None
+            and "?key=" not in req_obj.full_url
+            and req_obj.get_header("X-goog-api-key") == "test-secret"
+            and img_bytes == b"\x89PNG\r\n\x1a\n"
+        )
+
+        ok_22 = ok_op and ok_box and ok_paren and ok_vr and ok_gem
+        if not ok_22:
+            c22_detail = (
+                f"op={ok_op} box={ok_box} paren={ok_paren} vr={ok_vr} gem={ok_gem} "
+                f"bad_e={len(bad_errs)} good_e={len(vr_good.get('errors', []))}"
+            )
+    except Exception as exc:
+        c22_detail = str(exc)
+    rep.add("render_pdf 符号比较/引用□/空括号与辅助校验增强", PASS if ok_22 else FAIL, c22_detail)
 
 
 def main() -> int:

@@ -341,7 +341,7 @@ def validate_exam(data: dict) -> tuple[list[str], list[str]]:
                         errs.append(f"{iloc}: options 存在重复选项")
                     _check_choice_answer(opts, it.get("answer"), iloc, errs, warns)
 
-            has_inline_fig = "{{fig_" in stem
+            has_inline_fig = ("{{fig_" in stem) or bool(re.search(r"!\[[^\]]*\]\([^)]+\)", stem))
             if "figure" in it and it["figure"] is not None:
                 check_figure_obj(it["figure"], iloc, errs)
             elif it.get("requires_figure") or it.get("type") in VISUAL_TYPES:

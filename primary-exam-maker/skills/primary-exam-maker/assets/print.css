@@ -20,6 +20,17 @@ th { background: #f2f2f2; white-space: nowrap; }
 .grading td:nth-child(4), .grading td:nth-child(6) { white-space: nowrap; }
 .grading td:nth-child(3) { min-width: 10mm; }
 .grading td:nth-child(5) { text-align: left; }
+/* 学生填空表格（render_pdf.py 自动识别含留白格的普通 Markdown 表格） */
+table.fill-table { font-size: 12pt; margin: 2.5mm 0 3.5mm; break-inside: avoid; }
+table.fill-table th { padding: 2mm 2.5mm; font-size: 11.5pt; white-space: normal; }
+table.fill-table td { padding: 2mm 2.5mm; vertical-align: middle; }
+table.fill-table tr.fill-row td { box-sizing: border-box; height: 14mm; min-width: 22mm; }
+/* 题头与首图/首表防拆页（render_pdf.py 仅包裹紧凑题头，不锁整道大题，避免大片留白） */
+.q-lead { break-inside: avoid; }
+p:has(> img) { break-inside: avoid; }
+p:has(+ p > img),
+p:has(+ .fig),
+p:has(+ table.fill-table) { break-after: avoid; }
 .ans-item { break-inside: avoid; margin-bottom: 2.5mm; }
 blockquote { border: 0.3mm solid #666; border-left: 1.2mm solid #333; background: #fafafa;
              padding: 2mm 3.5mm; margin: 2mm 0 3mm; font-size: 12pt; }
@@ -153,6 +164,7 @@ li img, p > img, .mistake-img img {
   max-height: 75mm;
   object-fit: contain;
   margin: 2mm 0;
+  background: #fff;
   border: 0.2mm solid #ccc;
   border-radius: 1mm;
   break-inside: avoid;
@@ -187,6 +199,9 @@ li img, p > img, .mistake-img img {
   vertical-align: bottom;
   margin: 0.5mm 0.8mm;
 }
+.math-expr { white-space: nowrap; }
+.paren-blank { white-space: nowrap; }
+.paren-gap { display: inline-block; min-width: 12mm; }
 
 /* ---- 纯 Markdown 应用题/操作题标准答题框 ---- */
 blockquote.answer-box {

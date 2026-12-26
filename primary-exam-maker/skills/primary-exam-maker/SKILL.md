@@ -38,10 +38,12 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 - **知识点专项**：先运行 `python3 "$SKILL_DIR/scripts/plan_kp_drill.py" --subject ... --grade ... --term ... --kp <知识点ID> --count <题数>`，按输出的“理解→基础练→变式→综合”梯度与错因出题。
 - **拍照错题原题摘录（纯题重做文档，无需答案、不出变式）**：家长只要把照片里的错题原样摘出放到新文档、不要照片里的答案/批改也不需要变式题时走此分支。**严格分离「孩子重做单」与「家长整理汇报」**：
   1. 读图识别错题（依据红叉/圈画/订正痕迹或指定题号），**彻底剥离**手写答案、红笔批改、分数及姓名/班级/学校。**模糊/批改存疑题目一律不放入孩子重做单**，统一在对话汇报中列出（较多时另建独立的 `<名称>_家长核对清单.md`），经家长确认后再补入。支持按大题/题型过滤（若档案配置了 `mistake_exclude_types` 则自动遵循），跳过的题数与位置**只在对话汇报中说明**，严禁写入孩子重做单。
-  2. **配图零丢失**：纯文字/算式直接转录；简单表格直接转 Markdown 表格；简单几何/钟表/统计图用 `{{fig_...}}` 重绘；复杂原卷插图**必须**用 `crop_image.py` 裁剪内嵌（定位不准先 `--grid` 生成坐标网格预览，再 `--remove-red --print-clean` 去红笔与灰底；多图用 `--manifest crops.json` 跨图批量裁剪到 `crops/`）。**严禁**写「图见原卷 pXX」等文字占位。
+  2. **配图零丢失（L1 → L2 → L3 分层路由）**：纯文字/算式直接转录；简单表格转 Markdown 表格；几何/钟表/统计图/数射线（含跳格/细分）/计数器/靶盘/规律图形串/点阵优先用 L1 矢量 `{{fig_...}}` 或独立 `figures/*.svg`；模糊、被涂改或具象插画优先走 L2 AI 黑白线稿（宿主原生生图配合 `generate_figure.py prompt`，或可选 API `generate_figure.py generate`），涉及精确数量/序列时**必须** `preset=icon` 生成单元素再用 `generate_figure.py compose` 拼排，嵌入前逐项视觉回检；比例敏感估算图或复杂原卷图走 L3 `preset=preserve-ratio` 或 `crop_image.py`（先 `--grid` 定位，再用 `--rotate --auto-trim --adaptive-clean`；**原卷含印刷红元素时严禁 `--remove-red`**；多图用 `--manifest crops.json`）。**原图被涂改时应按题意重绘恢复，严禁丢弃或写「图见原卷 pXX」**。详见 [reference/figures.md](reference/figures.md)。
   3. **孩子重做单排版（100% 纯标准 Markdown）**：顶部只留 `# 标题` + 简短学生信息栏（`姓名 / 日期 / 用时`），**禁止写入**来源路径、整理口径、跳过统计、照片页码（如 `p66`）、原卷名、原大题/小题号及文末统计表。**必须按标准题型分组**（数学默认：`一、填空题` → `二、选择题` → `三、判断题` → `四、看图列式` → `五、操作与作图` → `六、解决问题` → `七、拓展提优`，只保留有题大题），组内从 `### 1.` 起连续编号，顶格段落配 `![原题配图](crops/xxx.png)`；禁写 `{{blank}}`、`{{workspace}}`、`<div class="meta">` 及 4 空格缩进。
      - 行内空位支持**原卷方框风**（`□ ○ □ ＝ □（　　）`）和**通用宽横线风**（`＿＿＿ ○ ＿＿＿ ＝ ＿＿＿（　　）`）。
      - **应用题/拓展提优/操作题必须留答题空档**：用标准引用块（`> 解：` / `> 　` / `> 答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿`，画图题用 `> 画一画：`），`render_pdf.py` 会自动美化为 `40mm` 虚线答题框并防止跨页撕裂。
+     - **填空表格**：用标准 Markdown 表格留空单元格（如 `| | | |` 或 `（　）`），`render_pdf.py` 会自动放大字号并撑开 `14mm` 高的书写格（单表建议 `≤ 6` 列，确保每格横向也够小学生书写）。
+     - **图文/题头防拆页**：按 `### N.` 编排的编号小题若紧跟配图或表格，`render_pdf.py` 会将题头与首图/首表保持同页，同时允许长题在子问或答题框处自然分页，避免出现大片空白。
   4. **强制门禁与出 PDF**：落盘 `.md` 后**必须先跑** `python3 "$SKILL_DIR/scripts/validate_redo_md.py" <重做单.md>`（有 ERROR 先修正），再运行 `python3 "$SKILL_DIR/scripts/render_pdf.py" <重做单.md> --strict-images` 输出无答案 A4 PDF（自动内联本地配图且缺图即阻断；**不走 `validate_exam.py`，不强制建档，不强制填答案，不生成答案卷**）。
   5. 可选持久化：若家长想长期跟踪，顺手用 `mistake_bank.py add` 入库（`--wrong-answer`/`--correct-answer` 可留空，配图传 `--image`，题型传 `--qtype`），后续用 `mistake_bank.py export --child <称呼> --redo [--group-by type|none] [--workspace-mm 40] [--ids ...] [--type ...|--exclude-type ...|--no-default-exclude]` 随时重导按题型分组的纯净无答案重做卷。
 - **错题定向专项（出变式巩固卷）**：收到文字或图片错题且家长需要同构/迁移变式巩固时，先列出“题干 / 孩子错答 / 正确答案 / 错因”，**等家长确认后再出题**；确认后顺手用 `mistake_bank.py add` 写入该孩子的错题库（`~/.primary-exam/children/<id>/mistakes.json`）。
@@ -132,7 +134,7 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
   - `plans/<plan_id>/`：每次学习计划独立子目录（`plan.json` + `<plan_id>_学习计划.pdf`，导学卡/单，以及按模式严格分离的孩子版与家长版合订本 PDF：`复习练习册/复习答案与指导册`、`预习导学与热身册/预习指导与参考答案`、`假期双轨学习册/假期双轨指导与答案册`）
   - `reports/`：错题本 PDF 与学习进度报告 PDF
   - `practice_log.json`、`mistakes.json`：学情与错题持久化记录
-- 所有几何/钟表/统计图必须通过 `figure` 字段或 `{{fig_...}}` 指令由代码生成，禁止手写不准确的描述替代配图。
+- 所有几何/钟表/统计图等规则图形必须通过 `figure` 字段、`{{fig_...}}` 指令或独立 `figures/*.svg` 由代码生成；具象插画或被涂改配图走 `generate_figure.py`（配合 `compose` 保数量）或 `crop_image.py` 增强裁剪，禁止手写不准确描述替代配图。详细分层规范见 [reference/figures.md](reference/figures.md)。
 - 仅使用真实存在于 `scripts/` 和 `data/` 的脚本与数据；不要虚构命令。口算卡、听写单、每日练习卡、找朋友有代码生成脚本；其余专项由模型按 JSON → 校验核验 → 渲染链路出题。
 - 运行环境：脚本兼容 `Python >= 3.9`；渲染 PDF 需安装 Python `markdown` 包及本地 Chrome / Chromium / Edge（无 Chrome 时可用 `--md-only`）。
 - 详细 JSON schema、指令语法与脚本参数见同目录 [REFERENCE.md](REFERENCE.md)。

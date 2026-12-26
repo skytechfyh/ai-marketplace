@@ -61,7 +61,8 @@ _PLACEHOLDER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 _IMG_MD_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 _VISUAL_REF_RE = re.compile(
-    r"如图|下图|右图|图中|左图|下面这些|下面的图(?!形)|观察下面的|在右面的|"
+    r"如图|下图|右图|图中|左图|看图|下面这些|下面的图(?!形)|观察下面的|在右面的|"
+    r"按下面的顺序|下面的顺序|如下表|"
     r"算盘上表示的数|(?:下面|右面|左面)的?(?:算盘|计数器|数轴)|数轴上跳格|线路图|统计表"
 )
 _MD_TABLE_SEP_RE = re.compile(r"\|[\s:-]+\|")

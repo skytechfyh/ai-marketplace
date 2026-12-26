@@ -18,6 +18,9 @@
   # 批量裁剪多个区域到目录（输出 <out_dir>/<name>.png，stdout 输出 JSON 列表）
   python3 crop_image.py photo.jpg --crop q1=0.1,0.2,0.5,0.4 --crop q2=0.1,0.5,0.5,0.7 -o crops/
 
+  # 旋转纠偏 + 自动裁黑边/白边 + 自适应局部去阴影（适合褶皱/暗光拍照）
+  python3 crop_image.py photo.jpg --box 0.1,0.2,0.5,0.45 --rotate 90 --auto-trim --adaptive-clean -o q1.png
+
   # 生成 0.1-0.9 归一化坐标网格预览图，辅助精准定位裁剪框（仅 Pillow）
   python3 crop_image.py photo.jpg --grid -o photo_grid.png
 
@@ -163,17 +166,147 @@ def get_image_info(src: Path, backend: str | None = None) -> dict[str, Any]:
     }
 
 
+def _apply_rotate(img, rotate_deg: int):
+    """按顺时针角度 (0/90/180/270) 旋转 Pillow 图像。"""
+    if rotate_deg == 0:
+        return img
+    from PIL import Image
+
+    transpose_enum = getattr(Image, "Transpose", Image)
+    mapping = {
+        90: transpose_enum.ROTATE_270,
+        180: transpose_enum.ROTATE_180,
+        270: transpose_enum.ROTATE_90,
+    }
+    if rotate_deg not in mapping:
+        raise ValueError(f"rotate 仅支持 0/90/180/270，实际：{rotate_deg}")
+    return img.transpose(mapping[rotate_deg])
+
+
+def _apply_auto_trim(img, *, max_dark_frac: float = 0.20, margin: int = 6):
+    """自动裁除四周扫描黑边/暗边（每边最多裁 20%）及多余近白边，保留少量洁净留白。"""
+    gray = img.convert("L")
+    w, h = gray.size
+    if w < 8 or h < 8:
+        return img
+    px = gray.load()
+
+    def _is_dark_col(x: int, y0: int, y1: int) -> bool:
+        total = y1 - y0
+        if total <= 0:
+            return False
+        dark = 0
+        s = 0
+        for y in range(y0, y1):
+            v = px[x, y]
+            s += v
+            if v < 55:
+                dark += 1
+        return (s / total < 45) or (dark / total >= 0.80)
+
+    def _is_dark_row(y: int, x0: int, x1: int) -> bool:
+        total = x1 - x0
+        if total <= 0:
+            return False
+        dark = 0
+        s = 0
+        for x in range(x0, x1):
+            v = px[x, y]
+            s += v
+            if v < 55:
+                dark += 1
+        return (s / total < 45) or (dark / total >= 0.80)
+
+    max_dx = int(w * max_dark_frac)
+    max_dy = int(h * max_dark_frac)
+    left, top, right, bottom = 0, 0, w, h
+
+    while left < max_dx and left < right - 4 and _is_dark_col(left, top, bottom):
+        left += 1
+    while (w - right) < max_dx and right - 1 > left + 4 and _is_dark_col(right - 1, top, bottom):
+        right -= 1
+    while top < max_dy and top < bottom - 4 and _is_dark_row(top, left, right):
+        top += 1
+    while (h - bottom) < max_dy and bottom - 1 > top + 4 and _is_dark_row(bottom - 1, left, right):
+        bottom -= 1
+
+    # 若裁后区域太小则回退不裁
+    if right - left < 4 or bottom - top < 4:
+        return img
+
+    # 剥离四周纯白/近白多余边（>=248），保留 margin px
+    sub_gray = gray.crop((left, top, right, bottom))
+    mask = sub_gray.point(lambda v: 0 if v >= 248 else 255)
+    bbox = mask.getbbox()
+    if bbox is not None:
+        bl, bt, br, bb = bbox
+        sw, sh = sub_gray.size
+        nl = max(0, bl - margin)
+        nt = max(0, bt - margin)
+        nr = min(sw, br + margin)
+        nb = min(sh, bb + margin)
+        left, top, right, bottom = left + nl, top + nt, left + nr, top + nb
+
+    if (left, top, right, bottom) == (0, 0, w, h):
+        return img
+    return img.crop((left, top, right, bottom))
+
+
 def _apply_remove_red(img):
     """在 RGB 空间清除红笔批改像素（红叉/红圈/批注），保留黑白印刷与铅笔线条。"""
     rgb = img.convert("RGB")
     pixels = rgb.load()
     w, h = rgb.size
+    removed = 0
     for y in range(h):
         for x in range(w):
             r, g, b = pixels[x, y]
             if r > 130 and (r - max(g, b)) > 45 and r > g * 1.25 and r > b * 1.25:
                 pixels[x, y] = (255, 255, 255)
+                removed += 1
+    total = w * h
+    if total > 0 and (removed / total) > 0.02:
+        pct = removed / total * 100.0
+        print(
+            f"WARN: --remove-red 移除了 {pct:.1f}% 红色像素；请确认原图不含红色印刷题干元素（如靶盘红点/红花），必要时改用矢量重绘或关闭 --remove-red",
+            file=sys.stderr,
+        )
     return rgb
+
+
+def _apply_adaptive_clean(img):
+    """自适应局部去阴影与纸皱（纯 Pillow）：缩小估计局部背景并归一化拉白，保留清晰黑线。"""
+    from PIL import Image, ImageFilter, ImageOps
+
+    gray = img.convert("L")
+    w, h = gray.size
+    if w < 2 or h < 2:
+        return gray
+    # 缩略图上做 BoxBlur 估计平滑局部纸面亮度，兼顾大照片速度与去皱效果
+    scale_max = 320
+    max_dim = max(w, h)
+    if max_dim > scale_max:
+        sw = max(2, int(round(w * scale_max / max_dim)))
+        sh = max(2, int(round(h * scale_max / max_dim)))
+        small = gray.resize((sw, sh), getattr(Image, "Resampling", Image).BILINEAR)
+    else:
+        sw, sh = w, h
+        small = gray
+    radius = max(4, min(sw, sh) // 10)
+    bg_small = small.filter(ImageFilter.BoxBlur(radius))
+    bg = bg_small.resize((w, h), getattr(Image, "Resampling", Image).BILINEAR) if (sw, sh) != (w, h) else bg_small
+
+    # 局部除法归一化：val = min(255, p * 255 // max(bg, 1))
+    _get_px = lambda im: im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+    norm_data = [
+        255 if b <= 0 else min(255, (p * 255) // max(b, 1))
+        for p, b in zip(_get_px(gray), _get_px(bg))
+    ]
+    out = Image.new("L", (w, h))
+    out.putdata(norm_data)
+    out = ImageOps.autocontrast(out, cutoff=1)
+    lut = [255 if v >= 230 else min(255, int(v * 255 / 230)) for v in range(256)]
+    return out.point(lut)
 
 
 def _apply_print_clean(img):
@@ -191,15 +324,24 @@ def _crop_with_pil(
     dst: Path,
     px_box: tuple[int, int, int, int],
     *,
+    rotate: int = 0,
+    auto_trim: bool = False,
     remove_red: bool = False,
+    adaptive_clean: bool = False,
     print_clean: bool = False,
 ) -> tuple[int, int]:
     img = _load_pil_image(src) if isinstance(src, Path) else src
     cropped = img.crop(px_box)
-    # 顺序固定：先在 RGB 空间去红笔，再转灰度去灰底，避免红笔变成深灰痕迹
+    # 顺序固定：裁剪 → 旋转 → 自动裁边 → RGB 去红笔 → 自适应去阴影（优先于简单 print_clean）
+    if rotate:
+        cropped = _apply_rotate(cropped, rotate)
+    if auto_trim:
+        cropped = _apply_auto_trim(cropped)
     if remove_red:
         cropped = _apply_remove_red(cropped)
-    if print_clean:
+    if adaptive_clean:
+        cropped = _apply_adaptive_clean(cropped)
+    elif print_clean:
         cropped = _apply_print_clean(cropped)
     dst.parent.mkdir(parents=True, exist_ok=True)
     cropped.save(dst)
@@ -211,11 +353,18 @@ def _crop_with_sips(
     dst: Path,
     px_box: tuple[int, int, int, int],
     *,
+    rotate: int = 0,
+    auto_trim: bool = False,
     remove_red: bool = False,
+    adaptive_clean: bool = False,
     print_clean: bool = False,
 ) -> tuple[int, int]:
+    if auto_trim:
+        print("WARN: 当前使用 sips 后端，不支持 --auto-trim 自动裁边，已跳过", file=sys.stderr)
     if remove_red:
         print("WARN: 当前使用 sips 后端，不支持 --remove-red 去红笔优化，已原样裁剪", file=sys.stderr)
+    if adaptive_clean:
+        print("WARN: 当前使用 sips 后端，不支持 --adaptive-clean 自适应去阴影，已跳过", file=sys.stderr)
     if print_clean:
         print("WARN: 当前使用 sips 后端，不支持 --print-clean 去底色优化，已原样裁剪", file=sys.stderr)
     left, top, right, bottom = px_box
@@ -234,6 +383,10 @@ def _crop_with_sips(
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not dst.exists():
         raise RuntimeError(f"sips 裁剪失败：{r.stderr.strip() or r.stdout.strip()}")
+    if rotate:
+        rr = subprocess.run(["sips", "-r", str(rotate), str(dst)], capture_output=True, text=True)
+        if rr.returncode != 0:
+            raise RuntimeError(f"sips 旋转失败：{rr.stderr.strip() or rr.stdout.strip()}")
     return _sips_dimensions(dst)
 
 
@@ -242,22 +395,39 @@ def crop_region(
     dst: Path,
     px_box: tuple[int, int, int, int],
     *,
+    rotate: int = 0,
+    auto_trim: bool = False,
     remove_red: bool = False,
+    adaptive_clean: bool = False,
     print_clean: bool = False,
     backend: str | None = None,
     pil_image: Any = None,
 ) -> dict[str, Any]:
+    if rotate not in (0, 90, 180, 270):
+        raise ValueError(f"rotate 仅支持 0/90/180/270，实际：{rotate}")
     be = backend or detect_backend()
     if be == "pil":
         out_w, out_h = _crop_with_pil(
             pil_image if pil_image is not None else src,
             dst,
             px_box,
+            rotate=rotate,
+            auto_trim=auto_trim,
             remove_red=remove_red,
+            adaptive_clean=adaptive_clean,
             print_clean=print_clean,
         )
     else:
-        out_w, out_h = _crop_with_sips(src, dst, px_box, remove_red=remove_red, print_clean=print_clean)
+        out_w, out_h = _crop_with_sips(
+            src,
+            dst,
+            px_box,
+            rotate=rotate,
+            auto_trim=auto_trim,
+            remove_red=remove_red,
+            adaptive_clean=adaptive_clean,
+            print_clean=print_clean,
+        )
     return {
         "path": str(dst.resolve()),
         "width": out_w,
@@ -332,7 +502,10 @@ def run_manifest(
     out_dir: Path | None = None,
     *,
     default_pad: float = 0.0,
+    default_rotate: int = 0,
+    default_auto_trim: bool = False,
     default_print_clean: bool = False,
+    default_adaptive_clean: bool = False,
     default_remove_red: bool = False,
     backend: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -372,7 +545,10 @@ def run_manifest(
         name = sanitize_crop_name(str(raw_name))
         nbox = _parse_manifest_box(entry.get("box"))
         pad = float(entry.get("pad", default_pad))
+        rotate = int(entry.get("rotate", default_rotate))
+        auto_trim = bool(entry.get("auto_trim", default_auto_trim))
         print_clean = bool(entry.get("print_clean", default_print_clean))
+        adaptive_clean = bool(entry.get("adaptive_clean", default_adaptive_clean))
         remove_red = bool(entry.get("remove_red", default_remove_red))
 
         pil_img = None
@@ -400,7 +576,10 @@ def run_manifest(
             src,
             dst,
             px_box,
+            rotate=rotate,
+            auto_trim=auto_trim,
             remove_red=remove_red,
+            adaptive_clean=adaptive_clean,
             print_clean=print_clean,
             backend=be,
             pil_image=pil_img,
@@ -430,7 +609,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--grid", action="store_true", help="输出叠加 0.1-0.9 归一化坐标网格的预览图（仅 Pillow）")
     ap.add_argument("--manifest", type=Path, default=None, help="跨多张照片批量裁剪清单 JSON")
     ap.add_argument("--pad", type=float, default=0.0, help="归一化坐标四周外扩比例（默认 0.0）")
-    ap.add_argument("--remove-red", action="store_true", help="清除红笔批改像素（仅 Pillow，在 --print-clean 前执行）")
+    ap.add_argument("--rotate", type=int, choices=[0, 90, 180, 270], default=0, help="裁剪后顺时针旋转角度（0/90/180/270）")
+    ap.add_argument("--auto-trim", action="store_true", help="自动裁除四周黑边与多余近白边（仅 Pillow）")
+    ap.add_argument("--remove-red", action="store_true", help="清除红笔批改像素（仅 Pillow，在去灰底前执行）")
+    ap.add_argument("--adaptive-clean", action="store_true", help="自适应局部去阴影与纸皱（仅 Pillow，优先于 --print-clean）")
     ap.add_argument("--print-clean", action="store_true", help="黑白打印去灰底优化（仅 Pillow 后端）")
     ap.add_argument("-o", "--output", type=Path, default=None, help="输出文件路径（批量/manifest 模式为输出目录）")
     return ap
@@ -457,7 +639,10 @@ def main() -> int:
                 args.manifest,
                 out_dir=args.output,
                 default_pad=args.pad,
+                default_rotate=args.rotate,
+                default_auto_trim=args.auto_trim,
                 default_print_clean=args.print_clean,
+                default_adaptive_clean=args.adaptive_clean,
                 default_remove_red=args.remove_red,
                 backend=backend,
             )
@@ -493,7 +678,10 @@ def main() -> int:
                     src,
                     dst,
                     px_box,
+                    rotate=args.rotate,
+                    auto_trim=args.auto_trim,
                     remove_red=args.remove_red,
+                    adaptive_clean=args.adaptive_clean,
                     print_clean=args.print_clean,
                     backend=backend,
                 )
@@ -512,7 +700,10 @@ def main() -> int:
             src,
             dst,
             px_box,
+            rotate=args.rotate,
+            auto_trim=args.auto_trim,
             remove_red=args.remove_red,
+            adaptive_clean=args.adaptive_clean,
             print_clean=args.print_clean,
             backend=backend,
         )

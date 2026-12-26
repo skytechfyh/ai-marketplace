@@ -3,6 +3,8 @@
 家长可直接编辑 MD 里的指令行；渲染时由 render_pdf.py 展开。
 所有图形都由代码生成（纯 SVG，无第三方依赖），缺参数直接报错，不画“差不多”的图。
 """
+from __future__ import annotations
+
 import base64
 import math
 import re
@@ -409,9 +411,10 @@ def fig_fraction(n=None, d=None, shape="circle", show="no"):
     return _svg(w, h, "".join(parts))
 
 
-def fig_numline(min=None, max=None, step="1", marks="", labels="all", hide=""):
+def fig_numline(min=None, max=None, step="1", marks="", labels="all", hide="", jumps="", subticks="1"):
     """数射线/数轴：[min,max] 按 step 画刻度。marks='A:3,B:7.5' 在对应位置画点并标字母；
-    labels=all|ends|none 控制刻度数字；hide='3,5' 把这些刻度的数字换成空格子（填数用）。"""
+    labels=all|ends|none 控制刻度数字；hide='3,5' 把这些刻度的数字换成空格子（填数用）；
+    subticks=1..10 控制相邻主刻度间细分刻度数；jumps='0-7,7-14' 或 '0:7:4' 在上方画跳格弧线。"""
     if min is None or max is None:
         raise ValueError("fig_numline 需要 min 和 max")
     lo, hi, st = _flt(min, "min"), _flt(max, "max"), _num(step, "step")
@@ -423,6 +426,9 @@ def fig_numline(min=None, max=None, step="1", marks="", labels="all", hide=""):
         raise ValueError(f"(max-min) 必须是 step 的整数倍：({_fmt6(hi)}-{_fmt6(lo)})/{_fmt6(st)}={cnt_f:.4f}")
     if cnt > 40:
         raise ValueError(f"刻度过多（{cnt} 段），请增大 step（最多 40 段）")
+    sub = _int(subticks, "subticks", 1, 10)
+    if cnt * sub > 120:
+        raise ValueError(f"细分刻度过多（{cnt * sub} 段），请减小 subticks 或增大 step（最多 120 段）")
     if labels not in ("all", "ends", "none"):
         raise ValueError(f"labels 只能是 all/ends/none，实际 {labels!r}")
     hidden = set()
@@ -432,35 +438,107 @@ def fig_numline(min=None, max=None, step="1", marks="", labels="all", hide=""):
         if abs(k - round(k)) > 1e-6:
             raise ValueError(f"hide 中的 {t.strip()} 不在刻度上")
         hidden.add(round(k))
-    W, m, y0 = 170.0, 8.0, 10.0
+
+    jump_pairs: list[tuple[float, float]] = []
+    for tok in [t.strip() for t in jumps.split(",") if t.strip()]:
+        if ":" in tok:
+            segs = [s.strip() for s in tok.split(":")]
+            if len(segs) != 3:
+                raise ValueError(f"jumps 简写格式应为 起点:步长:跳数，实际 {tok!r}")
+            j_start = _flt(segs[0], "jumps.起点", lo, hi)
+            j_step = _flt(segs[1], "jumps.步长")
+            if abs(j_step) < 1e-9:
+                raise ValueError(f"jumps.步长 不能为 0，实际 {tok!r}")
+            j_cnt = _int(segs[2], "jumps.跳数", 1, 20)
+            for idx in range(j_cnt):
+                a_val = j_start + idx * j_step
+                b_val = a_val + j_step
+                if not (lo - 1e-9 <= a_val <= hi + 1e-9 and lo - 1e-9 <= b_val <= hi + 1e-9):
+                    raise ValueError(f"jumps 弧线 {_fmt6(a_val)}→{_fmt6(b_val)} 超出 [{_fmt6(lo)}, {_fmt6(hi)}]")
+                jump_pairs.append((a_val, b_val))
+        else:
+            m_pair = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)", tok)
+            if not m_pair:
+                raise ValueError(f"jumps 项格式应为 起点-终点 或 起点:步长:跳数，实际 {tok!r}")
+            a_val = _flt(m_pair.group(1), "jumps.起点", lo, hi)
+            b_val = _flt(m_pair.group(2), "jumps.终点", lo, hi)
+            if abs(b_val - a_val) < 1e-9:
+                raise ValueError(f"jumps 起点与终点不能相同：{tok!r}")
+            jump_pairs.append((a_val, b_val))
+
+    import builtins as _builtins
+
+    W, m = 170.0, 8.0
     unit = (W - 2 * m - 6) / cnt
+    has_jumps = bool(jump_pairs)
+    has_marks = any(t.strip() for t in marks.split(","))
+    arc_h = 0.0
+    if has_jumps:
+        max_span = _builtins.max(abs(b - a) / st * unit for a, b in jump_pairs)
+        arc_h = _builtins.min(14.0, _builtins.max(6.0, max_span * 0.42))
+    y0 = 10.0 + (arc_h + (5.0 if has_marks else 2.0) if has_jumps else 0.0)
+    H = y0 + 10.5
+
     parts = [
-        f"<line x1='{m - 3}' y1='{y0}' x2='{W - m + 3}' y2='{y0}' stroke='#000' stroke-width='0.5'/>"
-        f"<path d='M {W - m + 3} {y0} l -2.5 -1.2 M {W - m + 3} {y0} l -2.5 1.2' stroke='#000' stroke-width='0.5' fill='none'/>"
+        f"<line x1='{m - 3}' y1='{y0:.2f}' x2='{W - m + 3}' y2='{y0:.2f}' stroke='#000' stroke-width='0.5'/>"
+        f"<path d='M {W - m + 3} {y0:.2f} l -2.5 -1.2 M {W - m + 3} {y0:.2f} l -2.5 1.2' stroke='#000' stroke-width='0.5' fill='none'/>"
     ]
     for k in range(cnt + 1):
         x = m + k * unit
-        parts.append(f"<line x1='{x:.2f}' y1='{y0 - 1.8}' x2='{x:.2f}' y2='{y0 + 1.8}' stroke='#000' stroke-width='0.4'/>")
+        parts.append(f"<line x1='{x:.2f}' y1='{y0 - 2.0:.2f}' x2='{x:.2f}' y2='{y0 + 2.0:.2f}' stroke='#000' stroke-width='0.45'/>")
+        if sub > 1 and k < cnt:
+            for si in range(1, sub):
+                sx = x + si * unit / sub
+                th = 1.35 if (sub % 2 == 0 and si == sub // 2) else 0.95
+                parts.append(f"<line x1='{sx:.2f}' y1='{y0 - th:.2f}' x2='{sx:.2f}' y2='{y0 + th:.2f}' stroke='#555' stroke-width='0.25'/>")
         show_lab = labels == "all" or (labels == "ends" and k in (0, cnt))
         if not show_lab:
             continue
         if k in hidden:
             parts.append(
-                f"<rect x='{x - 3:.2f}' y='{y0 + 3.5}' width='6' height='4.6' fill='none' stroke='#000' stroke-width='0.35'/>"
+                f"<rect x='{x - 3:.2f}' y='{y0 + 3.5:.2f}' width='6' height='4.6' fill='none' stroke='#000' stroke-width='0.35'/>"
             )
         else:
-            parts.append(f"<text x='{x:.2f}' y='{y0 + 7.2}' text-anchor='middle' font-size='3.4'>{_fmt6(lo + k * st)}</text>")
+            parts.append(f"<text x='{x:.2f}' y='{y0 + 7.2:.2f}' text-anchor='middle' font-size='3.4'>{_fmt6(lo + k * st)}</text>")
+
+    for a_val, b_val in jump_pairs:
+        xa = m + (a_val - lo) / st * unit
+        xb = m + (b_val - lo) / st * unit
+        span = abs(xb - xa)
+        ch = _builtins.min(14.0, _builtins.max(5.5, span * 0.42))
+        mx = (xa + xb) / 2.0
+        ya = y0 - 2.2
+        cy = ya - ch * 2.0
+        parts.append(
+            f"<path d='M {xa:.2f} {ya:.2f} Q {mx:.2f} {cy:.2f} {xb:.2f} {ya:.2f}' "
+            f"fill='none' stroke='#000' stroke-width='0.45'/>"
+        )
+        # 在终点沿切线方向画小箭头
+        dx = xb - mx
+        dy = ya - cy
+        dlen = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / dlen, dy / dlen
+        ah = 1.9
+        px, py = -uy, ux
+        p1x, p1y = xb - ah * ux + ah * 0.55 * px, ya - ah * uy + ah * 0.55 * py
+        p2x, p2y = xb - ah * ux - ah * 0.55 * px, ya - ah * uy - ah * 0.55 * py
+        parts.append(
+            f"<path d='M {p1x:.2f} {p1y:.2f} L {xb:.2f} {ya:.2f} L {p2x:.2f} {p2y:.2f}' "
+            f"fill='none' stroke='#000' stroke-width='0.45' stroke-linecap='round' stroke-linejoin='round'/>"
+        )
+
     for tok in [t for t in marks.split(",") if t.strip()]:
         nm, _, val = tok.partition(":")
         if not nm.strip() or not val.strip():
             raise ValueError(f"marks 项格式应为 字母:数值，实际 {tok!r}")
         v = _flt(val, nm.strip(), lo, hi)
         x = m + (v - lo) / st * unit
+        ly = y0 - (arc_h + 3.2 if has_jumps else 3.6)
         parts.append(
-            f"<circle cx='{x:.2f}' cy='{y0}' r='1.3' fill='#000'/>"
-            f"<text x='{x:.2f}' y='{y0 - 3.6}' text-anchor='middle' font-size='3.8'>{escape(nm.strip())}</text>"
+            f"<circle cx='{x:.2f}' cy='{y0:.2f}' r='1.3' fill='#000'/>"
+            f"<text x='{x:.2f}' y='{ly:.2f}' text-anchor='middle' font-size='3.8'>{escape(nm.strip())}</text>"
         )
-    return _svg(W, 20, "".join(parts))
+    return _svg(W, H, "".join(parts))
 
 
 # ---- 游戏化识字题型 -------------------------------------------------------
@@ -616,6 +694,306 @@ def fig_cubes(layout=None, size="5"):
     return _svg(maxx - minx, maxy - miny, body)
 
 
+def fig_counter(places="百位,十位,个位", beads="", label=""):
+    """计数器：places 为逗号分隔 2–5 个数位名；beads 为逗号分隔与 places 等长的 0..9 珠数（留空画空计数器）。"""
+    p_list = [p.strip() for p in str(places).split(",") if p.strip()]
+    if not (2 <= len(p_list) <= 5):
+        raise ValueError(f"places 需包含 2–5 个数位，实际 {len(p_list)} 个：{places!r}")
+    b_list: list[int] = []
+    if str(beads).strip():
+        raw_b = [b.strip() for b in str(beads).split(",")]
+        if len(raw_b) != len(p_list):
+            raise ValueError(f"beads 数量 {len(raw_b)} 与 places 数量 {len(p_list)} 不一致")
+        for idx, rb in enumerate(raw_b):
+            b_list.append(_int(rb, f"beads[{idx}]", 0, 9))
+    else:
+        b_list = [0] * len(p_list)
+
+    n = len(p_list)
+    col_w = 18.0
+    pad_x = 6.0
+    box_w = n * col_w + 2 * 3.0
+    W = box_w + 2 * pad_x
+    max_b = max(b_list)
+    rod_h = 34.0 if max_b <= 6 else 44.0
+    bead_r = 2.05
+    bead_step = 4.35
+    top_y = 6.0
+    base_y = top_y + rod_h
+    base_h = 9.0
+    H = base_y + base_h + (8.0 if str(label).strip() else 4.0)
+
+    x_left = (W - box_w) / 2.0
+    parts = [
+        f"<rect x='0' y='0' width='{W:.2f}' height='{H:.2f}' fill='#fff'/>"
+    ]
+    for i, pname in enumerate(p_list):
+        cx = x_left + 3.0 + (i + 0.5) * col_w
+        parts.append(
+            f"<line x1='{cx:.2f}' y1='{top_y:.2f}' x2='{cx:.2f}' y2='{base_y:.2f}' stroke='#000' stroke-width='0.95' stroke-linecap='round'/>"
+        )
+        for bi in range(b_list[i]):
+            cy = base_y - bead_r - 0.8 - bi * bead_step
+            parts.append(
+                f"<ellipse cx='{cx:.2f}' cy='{cy:.2f}' rx='{bead_r * 1.45:.2f}' ry='{bead_r * 0.92:.2f}' "
+                f"fill='#fff' stroke='#000' stroke-width='0.55'/>"
+            )
+    parts.append(
+        f"<rect x='{x_left:.2f}' y='{base_y:.2f}' width='{box_w:.2f}' height='{base_h:.2f}' rx='1.0' "
+        f"fill='#f5f5f5' stroke='#000' stroke-width='0.6'/>"
+    )
+    for i, pname in enumerate(p_list):
+        cx = x_left + 3.0 + (i + 0.5) * col_w
+        parts.append(
+            f"<text x='{cx:.2f}' y='{base_y + 5.9:.2f}' text-anchor='middle' font-size='4.1'>{escape(pname)}</text>"
+        )
+    if str(label).strip():
+        parts.append(
+            f"<text x='{W / 2.0:.2f}' y='{base_y + base_h + 5.4:.2f}' text-anchor='middle' font-size='3.8'>{escape(str(label).strip())}</text>"
+        )
+    return _svg(W, H, "".join(parts))
+
+
+def _parse_ring_hits(spec: str, ring_set: set[str]) -> dict[str, int]:
+    hits_map: dict[str, int] = {}
+    for tok in [t.strip() for t in spec.split(",") if t.strip()]:
+        if ":" not in tok:
+            raise ValueError(f"hits 项格式应为 环名:数量，实际 {tok!r}")
+        rname, _, raw_cnt = tok.partition(":")
+        rk = rname.strip()
+        if rk not in ring_set:
+            raise ValueError(f"未知环名 {rk!r}，可选：{sorted(ring_set)}")
+        hits_map[rk] = hits_map.get(rk, 0) + _int(raw_cnt.strip(), f"hits.{rk}", 0, 12)
+        if hits_map[rk] > 12:
+            raise ValueError(f"环 {rk!r} 弹孔数超过上限 12")
+    return hits_map
+
+
+def _render_single_target(cx: float, cy: float, r_list: list[str], hits_map: dict[str, int], title: str) -> str:
+    n = len(r_list)
+    r_step = 8.0
+    parts: list[str] = []
+    # 从外向内绘制同心圆
+    for i in range(n - 1, -1, -1):
+        rad = (i + 1) * r_step
+        fill = "#fff" if i % 2 == 0 else "#f6f6f6"
+        parts.append(
+            f"<circle cx='{cx:.2f}' cy='{cy:.2f}' r='{rad:.2f}' fill='{fill}' stroke='#000' stroke-width='0.5'/>"
+        )
+    # 环分值：内环居中偏上，其余放 12 点钟环带中央
+    for i, rlabel in enumerate(r_list):
+        if i == 0:
+            ty = cy + 1.5
+            fs = 3.9 if len(rlabel) <= 3 else 3.2
+        else:
+            r_mid = (i + 0.5) * r_step
+            ty = cy - r_mid + 1.35
+            fs = 3.5 if len(rlabel) <= 3 else 3.0
+        parts.append(
+            f"<text x='{cx:.2f}' y='{ty:.2f}' text-anchor='middle' font-size='{fs:.2f}'>{escape(rlabel)}</text>"
+        )
+    # 弹孔分布：避开 12 点钟数字区域
+    for i, rlabel in enumerate(r_list):
+        cnt = hits_map.get(rlabel, 0)
+        if cnt <= 0:
+            continue
+        if i == 0:
+            dot_r = r_step * 0.68
+            for j in range(cnt):
+                # 最内环优先放在下半圆避开中心数字
+                if cnt == 1:
+                    deg = 180.0
+                else:
+                    deg = 100.0 + (160.0 * j) / (cnt - 1)
+                    if cnt > 5:
+                        deg = 45.0 + (270.0 * j) / (cnt - 1)
+                a = math.radians(deg)
+                px = cx + dot_r * math.sin(a)
+                py = cy - dot_r * math.cos(a)
+                parts.append(f"<circle cx='{px:.2f}' cy='{py:.2f}' r='1.15' fill='#000'/>")
+        else:
+            r_mid = (i + 0.5) * r_step
+            for j in range(cnt):
+                if cnt == 1:
+                    deg = 180.0
+                else:
+                    # 在 [42°, 318°] 弧段均匀分布，避开 12 点钟分值文字
+                    deg = 42.0 + (276.0 * j) / (cnt - 1)
+                a = math.radians(deg)
+                px = cx + r_mid * math.sin(a)
+                py = cy - r_mid * math.cos(a)
+                parts.append(f"<circle cx='{px:.2f}' cy='{py:.2f}' r='1.35' fill='#000'/>")
+    if title:
+        outer_r = n * r_step
+        parts.append(
+            f"<text x='{cx:.2f}' y='{cy + outer_r + 6.5:.2f}' text-anchor='middle' font-size='4.3'>{escape(title)}</text>"
+        )
+    return "".join(parts)
+
+
+def fig_target(rings="100,10,1", hits="", title="", group=""):
+    """射击靶盘：rings 由内到外 2–5 个分值；单靶用 hits='100:2,10:3,1:1'；
+    多靶对比用 group='丽丽@100:2,10:3,1:1|萌萌@100:3,10:0,1:4'（1–3 个靶）。"""
+    r_list = [r.strip() for r in str(rings).split(",") if r.strip()]
+    if not (2 <= len(r_list) <= 5) or len(set(r_list)) != len(r_list):
+        raise ValueError(f"rings 须为 2–5 个不重复环分值，实际：{rings!r}")
+    ring_set = set(r_list)
+
+    targets: list[tuple[str, dict[str, int]]] = []
+    if str(group).strip():
+        entries = [e.strip() for e in str(group).split("|") if e.strip()]
+        if not (1 <= len(entries) <= 3):
+            raise ValueError(f"group 支持 1–3 个靶，实际 {len(entries)} 个")
+        for ent in entries:
+            if "@" in ent:
+                t_name, _, t_hits = ent.partition("@")
+            else:
+                t_name, t_hits = "", ent
+            targets.append((t_name.strip(), _parse_ring_hits(t_hits.strip(), ring_set)))
+    else:
+        targets.append((str(title).strip(), _parse_ring_hits(str(hits).strip(), ring_set)))
+
+    outer_r = len(r_list) * 8.0
+    gap = 14.0
+    pad_x = 6.0
+    pad_top = 4.0
+    has_title = any(t[0] for t in targets)
+    pad_bot = 10.0 if has_title else 4.0
+    W = len(targets) * (2 * outer_r) + (len(targets) - 1) * gap + 2 * pad_x
+    H = 2 * outer_r + pad_top + pad_bot
+    cy = pad_top + outer_r
+    body = [f"<rect x='0' y='0' width='{W:.2f}' height='{H:.2f}' fill='#fff'/>"]
+    for idx, (t_name, h_map) in enumerate(targets):
+        cx = pad_x + outer_r + idx * (2 * outer_r + gap)
+        body.append(_render_single_target(cx, cy, r_list, h_map, t_name))
+    return _svg(W, H, "".join(body))
+
+
+def _expand_pattern_tokens(seq_str: str) -> list[str]:
+    out: list[str] = []
+    for raw in [t.strip() for t in seq_str.split(",") if t.strip()]:
+        if "*" in raw:
+            tok, _, raw_n = raw.partition("*")
+            tok = tok.strip()
+            cnt = _int(raw_n.strip(), f"seq.{tok}", 1, 24)
+            out.extend([tok] * cnt)
+        else:
+            out.append(raw)
+    return out
+
+
+_PATTERN_FILLS = {"w": "#fff", "g": "#cfcfcf", "b": "#666"}
+_PATTERN_SHAPES = {"smile", "circle", "square", "tri", "star"}
+
+
+def _render_pattern_token(tok: str, x: float, y: float, size: float) -> str:
+    cx = x + size / 2.0
+    cy = y + size / 2.0
+    r = size * 0.45
+    if tok == "blank":
+        return (
+            f"<circle cx='{cx:.2f}' cy='{cy:.2f}' r='{r:.2f}' fill='#fff' "
+            f"stroke='#555' stroke-width='0.45' stroke-dasharray='1.3,1.0'/>"
+        )
+    if "_" not in tok:
+        raise ValueError(f"未知图形标记 {tok!r}，示例：smile_w, smile_g, circle_b, square_w, tri_g, star_w, blank")
+    shape, _, shade = tok.partition("_")
+    if shape not in _PATTERN_SHAPES or shade not in _PATTERN_FILLS:
+        raise ValueError(f"未知图形标记 {tok!r}，支持形状：{sorted(_PATTERN_SHAPES)}，色阶：w/g/b，或 blank")
+    fill = _PATTERN_FILLS[shade]
+    stroke = "#000"
+    if shape == "circle":
+        return f"<circle cx='{cx:.2f}' cy='{cy:.2f}' r='{r:.2f}' fill='{fill}' stroke='{stroke}' stroke-width='0.45'/>"
+    if shape == "square":
+        s = size * 0.84
+        sx, sy = cx - s / 2.0, cy - s / 2.0
+        return f"<rect x='{sx:.2f}' y='{sy:.2f}' width='{s:.2f}' height='{s:.2f}' fill='{fill}' stroke='{stroke}' stroke-width='0.45'/>"
+    if shape == "tri":
+        pts = f"{cx:.2f},{cy - r:.2f} {cx - r * 1.02:.2f},{cy + r * 0.82:.2f} {cx + r * 1.02:.2f},{cy + r * 0.82:.2f}"
+        return f"<polygon points='{pts}' fill='{fill}' stroke='{stroke}' stroke-width='0.45' stroke-linejoin='round'/>"
+    if shape == "star":
+        pts_list = []
+        for k in range(10):
+            rr = r * 1.04 if k % 2 == 0 else r * 0.44
+            ang = math.radians(k * 36.0 - 90.0)
+            pts_list.append(f"{cx + rr * math.cos(ang):.2f},{cy + rr * math.sin(ang):.2f}")
+        return f"<polygon points='{' '.join(pts_list)}' fill='{fill}' stroke='{stroke}' stroke-width='0.4' stroke-linejoin='round'/>"
+    # smile
+    eye_dx = r * 0.36
+    eye_y = cy - r * 0.14
+    eye_r = r * 0.17
+    sm_y = cy + r * 0.18
+    sm_dx = r * 0.46
+    sm_by = cy + r * 0.62
+    return (
+        f"<circle cx='{cx:.2f}' cy='{cy:.2f}' r='{r:.2f}' fill='{fill}' stroke='{stroke}' stroke-width='0.48'/>"
+        f"<path d='M {cx - eye_dx - eye_r:.2f} {eye_y:.2f} Q {cx - eye_dx:.2f} {eye_y - eye_r * 1.55:.2f} {cx - eye_dx + eye_r:.2f} {eye_y:.2f}' "
+        f"fill='none' stroke='{stroke}' stroke-width='0.42' stroke-linecap='round'/>"
+        f"<path d='M {cx + eye_dx - eye_r:.2f} {eye_y:.2f} Q {cx + eye_dx:.2f} {eye_y - eye_r * 1.55:.2f} {cx + eye_dx + eye_r:.2f} {eye_y:.2f}' "
+        f"fill='none' stroke='{stroke}' stroke-width='0.42' stroke-linecap='round'/>"
+        f"<path d='M {cx - sm_dx:.2f} {sm_y:.2f} Q {cx:.2f} {sm_by:.2f} {cx + sm_dx:.2f} {sm_y:.2f}' "
+        f"fill='none' stroke='{stroke}' stroke-width='0.45' stroke-linecap='round'/>"
+    )
+
+
+def fig_pattern(seq=None, size="8", gap="2.5", blank="0"):
+    """规律图形串：seq='smile_w*3,smile_g*2'（支持 smile/circle/square/tri/star × _w/_g/_b 及 blank）；
+    blank 在末尾追加 N 个虚线空位。"""
+    if not seq or not str(seq).strip():
+        raise ValueError("fig_pattern 需要 seq（如 seq='smile_w*3,smile_g*2'）")
+    tokens = _expand_pattern_tokens(str(seq))
+    if not (1 <= len(tokens) <= 24):
+        raise ValueError(f"seq 展开后数量须为 1–24，实际 {len(tokens)}")
+    blanks = _int(blank, "blank", 0, 10)
+    tokens.extend(["blank"] * blanks)
+    sz = _flt(size, "size", 4, 16)
+    gp = _flt(gap, "gap", 0.5, 8)
+    pad = 3.0
+    W = len(tokens) * sz + (len(tokens) - 1) * gp + 2 * pad
+    H = sz + 2 * pad
+    parts = [f"<rect x='0' y='0' width='{W:.2f}' height='{H:.2f}' fill='#fff'/>"]
+    for i, tok in enumerate(tokens):
+        x = pad + i * (sz + gp)
+        parts.append(_render_pattern_token(tok, x, pad, sz))
+    return _svg(W, H, "".join(parts))
+
+
+def fig_dotarray(rows=None, cols=None, split_row="", split_col="", dot_r="1.4", gap="5.5"):
+    """规则点阵图：rows (1–12) × cols (1–15)；可选 split_row / split_col 画虚线拆分参考线。"""
+    if rows is None or cols is None:
+        raise ValueError("fig_dotarray 需要 rows 和 cols")
+    R = _int(rows, "rows", 1, 12)
+    C = _int(cols, "cols", 1, 15)
+    dr = _flt(dot_r, "dot_r", 0.6, 3.0)
+    gp = _flt(gap, "gap", 3.0, 12.0)
+    if gp < dr * 2.2:
+        raise ValueError(f"gap ({_fmt6(gp)}) 过小，须至少为 dot_r ({_fmt6(dr)}) 的 2.2 倍")
+    sr = _int(split_row, "split_row", 1, R - 1) if str(split_row).strip() else None
+    sc = _int(split_col, "split_col", 1, C - 1) if str(split_col).strip() else None
+    pad = 4.0
+    W = (C - 1) * gp + 2 * pad
+    H = (R - 1) * gp + 2 * pad
+    parts = [f"<rect x='0' y='0' width='{W:.2f}' height='{H:.2f}' fill='#fff'/>"]
+    for r in range(R):
+        for c in range(C):
+            cx = pad + c * gp
+            cy = pad + r * gp
+            parts.append(f"<circle cx='{cx:.2f}' cy='{cy:.2f}' r='{dr:.2f}' fill='#000'/>")
+    if sr is not None:
+        ly = pad + (sr - 0.5) * gp
+        parts.append(
+            f"<line x1='{pad - gp * 0.45:.2f}' y1='{ly:.2f}' x2='{W - pad + gp * 0.45:.2f}' y2='{ly:.2f}' "
+            f"stroke='#666' stroke-width='0.45' stroke-dasharray='1.6,1.2'/>"
+        )
+    if sc is not None:
+        lx = pad + (sc - 0.5) * gp
+        parts.append(
+            f"<line x1='{lx:.2f}' y1='{pad - gp * 0.45:.2f}' x2='{lx:.2f}' y2='{H - pad + gp * 0.45:.2f}' "
+            f"stroke='#666' stroke-width='0.45' stroke-dasharray='1.6,1.2'/>"
+        )
+    return _svg(W, H, "".join(parts))
+
+
 # ---- 展开 -----------------------------------------------------------------
 
 DIRECTIVES = {
@@ -633,6 +1011,10 @@ DIRECTIVES = {
     "fig_fraction": fig_fraction,
     "fig_numline": fig_numline,
     "fig_cubes": fig_cubes,
+    "fig_counter": fig_counter,
+    "fig_target": fig_target,
+    "fig_pattern": fig_pattern,
+    "fig_dotarray": fig_dotarray,
     "lianxian": lianxian,
     "zhaopengyou": zhaopengyou,
     "caizimi": caizimi,

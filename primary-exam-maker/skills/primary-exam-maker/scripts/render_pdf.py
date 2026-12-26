@@ -104,27 +104,46 @@ _PROTECTED_HTML_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _HTML_TAG_RE = re.compile(r"(<[^>]+>)")
-_MATH_OP_RE = re.compile(r"([□＿0-9\)）])([ \t\u3000]*)○(?=[ \t\u3000]*[□＿0-9\(（])")
+_MATH_OP_RE = re.compile(
+    r"([□＿0-9A-Za-z★☆△▲◇■●\)）])([ \t\u3000]*)○(?=[ \t\u3000]*[□＿0-9A-Za-z★☆△▲◇■●\(（])"
+)
 _MATH_BOX_CONTEXT_RE = re.compile(r"math-op|[＝=+＋×÷\-－]")
+_REF_BOX_PROSE_RE = re.compile(r"□[ \t\u3000]*(?:里|中|代表|表示)")
 _MATH_BOX_RE = re.compile(r"(?<![A-Za-z\u4e00-\u9fff])□(?![A-Za-z\u4e00-\u9fff])")
+_MATH_BOX_EXPR_RE = re.compile(
+    r'(?:<span class="math-(?:box|op)"></span>|[0-9A-Za-z★☆△▲◇■●＝=+＋×÷\-－])'
+    r'(?:[ \t]?(?:<span class="math-(?:box|op)"></span>|[0-9A-Za-z★☆△▲◇■●＝=+＋×÷\-－]))*'
+    r"[。，；]?"
+)
 _FULLWIDTH_LINE_RE = re.compile(r"＿{2,}")
+_EMPTY_PAREN_RE = re.compile(r"[（(][ \t\u3000\xa0]*[）)]")
 
 
 def _enhance_pure_md_blanks(html_text: str) -> str:
-    """将纯 Markdown 中的算式 □/○ 放大为书写框/圆圈，并将连续全角 ＿ 转为平滑实线。
+    """将纯 Markdown 中的算式 □/○ 放大为书写框/圆圈，并将连续全角 ＿ 转为平滑实线、拓宽空白括号。
 
     跳过 svg/code/pre/table/style/script 与 HTML 标签属性，避免误伤复核勾选框、比较题题干或代码。
     """
+    def _wrap_box_expr(m: re.Match) -> str:
+        seg = m.group(0)
+        if 'class="math-box"' in seg and ('class="math-op"' in seg or _MATH_BOX_CONTEXT_RE.search(seg)):
+            return f'<span class="math-expr">{seg}</span>'
+        return seg
+
     def _transform_text(txt: str) -> str:
-        # 顺序固定：先识别 ○（依赖邻接的 □/＿），再放大算式 □，最后把 ＿{2,} 转为实线。
+        # 顺序固定：先识别 ○（依赖邻接的 □/＿），再放大算式 □（跳过“□里应填”等引用语境）并防断行，
+        # 接着将 ＿{2,} 转为实线，最后拓宽空白填空括号 （　）/()。
         out = _MATH_OP_RE.sub(r'\1\2<span class="math-op"></span>', txt)
-        if "□" in out and _MATH_BOX_CONTEXT_RE.search(out):
+        if "□" in out and _MATH_BOX_CONTEXT_RE.search(out) and not _REF_BOX_PROSE_RE.search(out):
             out = _MATH_BOX_RE.sub('<span class="math-box"></span>', out)
+            out = _MATH_BOX_EXPR_RE.sub(_wrap_box_expr, out)
         if "＿" in out:
             out = _FULLWIDTH_LINE_RE.sub(
                 lambda m: f'<span class="write-line" style="width:{min(len(m.group(0)) * 4.5, 120.0):.1f}mm"></span>',
                 out,
             )
+        if "（" in out or "(" in out:
+            out = _EMPTY_PAREN_RE.sub('<span class="paren-blank">（<span class="paren-gap"></span>）</span>', out)
         return out
 
     chunks = _PROTECTED_HTML_RE.split(html_text)
@@ -167,6 +186,194 @@ def _enhance_answer_boxes(html_text: str) -> str:
     return "".join(chunks)
 
 
+_FILL_TABLE_SKIP_BLOCK_RE = re.compile(
+    r"(<(?:svg|code|pre|style|script)\b[^>]*>.*?</(?:svg|code|pre|style|script)>|"
+    r"<div\b[^>]*\bclass=['\"][^'\"]*\b(?:grading|compact-grading)\b[^'\"]*['\"][^>]*>.*?</div>)",
+    re.IGNORECASE | re.DOTALL,
+)
+_TABLE_RE = re.compile(r"(<table\b[^>]*>)(.*?)(</table>)", re.IGNORECASE | re.DOTALL)
+_TR_RE = re.compile(r"(<tr\b[^>]*>)(.*?)(</tr>)", re.IGNORECASE | re.DOTALL)
+_TD_RE = re.compile(r"(<td\b[^>]*>)(.*?)(</td>)", re.IGNORECASE | re.DOTALL)
+_CLASS_ATTR_RE = re.compile(r"""(\bclass\s*=\s*)(["'])(.*?)\2""", re.IGNORECASE | re.DOTALL)
+_FILL_TABLE_EXCLUDED_CLASSES = {"grading", "plan-table", "bundle-summary-table", "lx-table", "no-fill"}
+_MEDIA_IN_CELL_RE = re.compile(r"<(?:img|svg|input|canvas)\b", re.IGNORECASE)
+_BLANK_CELL_ONLY_RE = re.compile(r"^(?:[□○＿_]+|[（(][\s\u3000\xa0]*[）)])$")
+_BLANK_CELL_PARTIAL_RE = re.compile(r"＿{2,}|[（(][\s\u3000\xa0]+[）)]")
+
+
+def _extract_html_classes(open_tag: str) -> set[str]:
+    m = _CLASS_ATTR_RE.search(open_tag)
+    return set(m.group(3).split()) if m else set()
+
+
+def _add_html_class(open_tag: str, cls: str) -> str:
+    m = _CLASS_ATTR_RE.search(open_tag)
+    if m:
+        classes = m.group(3).split()
+        if cls in classes:
+            return open_tag
+        classes.append(cls)
+        return open_tag[:m.start()] + f"{m.group(1)}{m.group(2)}{' '.join(classes)}{m.group(2)}" + open_tag[m.end():]
+    return re.sub(r"\s*>$", f' class="{cls}">', open_tag)
+
+
+def _is_fill_cell(inner_html: str) -> bool:
+    if _MEDIA_IN_CELL_RE.search(inner_html):
+        return False
+    raw_text = html.unescape(re.sub(r"<[^>]+>", "", inner_html))
+    stripped = raw_text.strip(" \t\r\n\u3000\xa0")
+    if not stripped:
+        return True
+    if _BLANK_CELL_ONLY_RE.match(stripped):
+        return True
+    if _BLANK_CELL_PARTIAL_RE.search(raw_text):
+        return True
+    return False
+
+
+def _enhance_fill_tables(html_text: str) -> str:
+    """将含留白填空单元格的普通 Markdown 表格标记为 .fill-table/.fill-row/.fill-cell，以便打印撑高书写格。"""
+    def _replace_table(m: re.Match) -> str:
+        t_open, t_inner, t_close = m.group(1), m.group(2), m.group(3)
+        if _extract_html_classes(t_open) & _FILL_TABLE_EXCLUDED_CLASSES:
+            return m.group(0)
+        table_has_fill = False
+
+        def _replace_row(rm: re.Match) -> str:
+            nonlocal table_has_fill
+            r_open, r_inner, r_close = rm.group(1), rm.group(2), rm.group(3)
+            if not _TD_RE.search(r_inner):
+                return rm.group(0)
+            row_has_fill = False
+
+            def _replace_cell(cm: re.Match) -> str:
+                nonlocal row_has_fill
+                c_open, c_inner, c_close = cm.group(1), cm.group(2), cm.group(3)
+                if not _is_fill_cell(c_inner):
+                    return cm.group(0)
+                row_has_fill = True
+                new_open = _add_html_class(c_open, "fill-cell")
+                new_inner = "&nbsp;" if not re.sub(r"<[^>]+>", "", c_inner).strip() else c_inner
+                return f"{new_open}{new_inner}{c_close}"
+
+            new_r_inner = _TD_RE.sub(_replace_cell, r_inner)
+            if not row_has_fill:
+                return rm.group(0)
+            table_has_fill = True
+            return f"{_add_html_class(r_open, 'fill-row')}{new_r_inner}{r_close}"
+
+        new_t_inner = _TR_RE.sub(_replace_row, t_inner)
+        if not table_has_fill:
+            return m.group(0)
+        return f"{_add_html_class(t_open, 'fill-table')}{new_t_inner}{t_close}"
+
+    chunks = _FILL_TABLE_SKIP_BLOCK_RE.split(html_text)
+    for i in range(0, len(chunks), 2):
+        chunks[i] = _TABLE_RE.sub(_replace_table, chunks[i])
+    return "".join(chunks)
+
+
+_Q_LEAD_HEADING_RE = re.compile(r"^\s*(?:\d+\s*[.、．]|第\s*\d+\s*题|\[m_\d+\])")
+_Q_LEAD_ID_OR_CLASS_RE = re.compile(r"\b(?:id|class)\s*=", re.IGNORECASE)
+_Q_LEAD_TOKEN_RE = re.compile(
+    r"<!--.*?-->|<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>|"
+    r"<svg\b[^>]*>.*?</svg>|<code\b[^>]*>.*?</code>|<pre\b[^>]*>.*?</pre>|"
+    r"<(/?)([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_VOID_HTML_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr",
+}
+_VISUAL_INLINE_RE = re.compile(r"<(?:img|svg)\b", re.IGNORECASE)
+
+
+def _enhance_question_leads(html_text: str) -> str:
+    """仅将顶层无属性编号 <h3> 及其可选导语 <p> 与紧随的首图/首表包裹为 .q-lead，避免大片分页留白。"""
+    elems: list[tuple[str, int, int, str]] = []
+    depth = 0
+    elem_tag = ""
+    elem_open = ""
+    elem_start = 0
+
+    for m in _Q_LEAD_TOKEN_RE.finditer(html_text):
+        tag_raw = m.group(2)
+        if tag_raw is None:
+            continue
+        is_close = bool(m.group(1))
+        tag = tag_raw.lower()
+        attrs = m.group(3) or ""
+        is_void_or_self = (tag in _VOID_HTML_TAGS) or attrs.rstrip().endswith("/")
+
+        if not is_close:
+            if depth == 0:
+                if is_void_or_self:
+                    elems.append((tag, m.start(), m.end(), m.group(0)))
+                else:
+                    depth = 1
+                    elem_tag = tag
+                    elem_open = m.group(0)
+                    elem_start = m.start()
+            elif not is_void_or_self:
+                depth += 1
+        elif depth > 0:
+            depth -= 1
+            if depth == 0:
+                elems.append((elem_tag, elem_start, m.end(), elem_open))
+
+    def _is_visual_elem(elem: tuple[str, int, int, str]) -> bool:
+        e_tag, e_start, e_end, e_open = elem
+        if e_tag == "table":
+            return True
+        if e_tag == "div" and "fig" in _extract_html_classes(e_open):
+            return True
+        if e_tag == "p" and _VISUAL_INLINE_RE.search(html_text[e_start:e_end]):
+            return True
+        return False
+
+    def _is_adjacent(a: tuple[str, int, int, str], b: tuple[str, int, int, str]) -> bool:
+        return not html_text[a[2]:b[1]].strip()
+
+    spans: list[tuple[int, int]] = []
+    i = 0
+    n = len(elems)
+    while i < n:
+        tag, start, end, open_tag = elems[i]
+        if tag == "h3" and not _Q_LEAD_ID_OR_CLASS_RE.search(open_tag):
+            inner = html_text[start + len(open_tag):end]
+            inner = re.sub(r"</h3>\s*$", "", inner, flags=re.IGNORECASE)
+            heading_text = html.unescape(re.sub(r"<[^>]+>", "", inner))
+            if _Q_LEAD_HEADING_RE.match(heading_text):
+                if i + 1 < n and _is_adjacent(elems[i], elems[i + 1]) and _is_visual_elem(elems[i + 1]):
+                    spans.append((start, elems[i + 1][2]))
+                    i += 2
+                    continue
+                if (
+                    i + 2 < n
+                    and _is_adjacent(elems[i], elems[i + 1])
+                    and _is_adjacent(elems[i + 1], elems[i + 2])
+                    and elems[i + 1][0] == "p"
+                    and not _is_visual_elem(elems[i + 1])
+                    and _is_visual_elem(elems[i + 2])
+                ):
+                    spans.append((start, elems[i + 2][2]))
+                    i += 3
+                    continue
+        i += 1
+
+    if not spans:
+        return html_text
+
+    out: list[str] = []
+    cursor = 0
+    for s, e in spans:
+        out.append(html_text[cursor:s])
+        out.append(f'<div class="q-lead">{html_text[s:e]}</div>')
+        cursor = e
+    out.append(html_text[cursor:])
+    return "".join(out)
+
+
 def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: bool = False) -> str:
     try:
         import markdown
@@ -181,6 +388,8 @@ def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: boo
     body = _inline_local_images(body, base_dir, strict=strict_images)
     body = _enhance_pure_md_blanks(body)
     body = _enhance_answer_boxes(body)
+    body = _enhance_fill_tables(body)
+    body = _enhance_question_leads(body)
     css = CSS.read_text(encoding="utf-8")
     css = css.replace("__CROSS__", directives.CROSS_URI).replace("__PYLINES__", directives.PINYIN_URI)
     return f"<!doctype html><html lang='zh'><head><meta charset='utf-8'><style>{css}</style></head><body>{body}</body></html>"
