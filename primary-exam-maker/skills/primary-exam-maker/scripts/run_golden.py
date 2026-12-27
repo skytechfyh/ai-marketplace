@@ -2207,18 +2207,21 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         import render_pdf as _rp23
         import validate_redo_md as _vr23
 
-        # 23a) render_pdf 裸题号同行合并（纯图段落不误并，带标题 h3 不改动）
+        # 23a) render_pdf 裸题号同行合并（含行内 <code> 仍合并；纯图段落不误并，带标题 h3 不改动）
         h_in = _rp23.build_html(
-            "## 一、填空题（共 3 题）\n\n"
+            "## 一、填空题（共 4 题）\n\n"
             "### 1.\n\n小明有 5 个苹果。\n\n"
             "### 2.\n\n"
             '<p><img src="data:image/png;base64,AA=="></p>\n\n'
-            "### 3. 带标题小题\n\n正文内容。\n"
+            "### 3. 带标题小题\n\n正文内容。\n\n"
+            "### 4.\n\n计算 `35 ÷ 5 × 9` 的得数是（　）。\n"
         ).split("<body>", 1)[1]
         ok_inline = (
-            h_in.count('class="q-inline"') == 1
+            h_in.count('class="q-inline"') == 2
             and '<span class="q-no">1.</span>' in h_in
             and '<div class="q-body"><p>小明有 5 个苹果。</p></div>' in h_in
+            and '<span class="q-no">4.</span>' in h_in
+            and "<h3>4.</h3>" not in h_in
             and "<h3>2.</h3>" in h_in
             and "<h3>3. 带标题小题</h3>" in h_in
         )
@@ -2265,6 +2268,19 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                 "## 一、填空题\n\n### 1.\n\n1 加 1 等于（　）。\n\n"
                 "## 三、解决问题\n\n### 1.\n\n小明有 5 元，买了 2 元铅笔，剩多少？\n\n> 解：\n"
             ),
+            "原卷定位前缀": "## 一、计算题\n\n### 1.\n\n一、1 中的 4×4＝（　）\n",
+            "原卷直接写得数前缀": "## 一、计算题\n\n### 1.\n\n一、直接写出得数 840－40＝（　）\n",
+            "题型前缀": "## 一、判断题\n\n### 1.\n\n判断题。把 15 个苹果分成 3 份，每份 5 个。（　）\n",
+            "尾破折号": "## 一、填空题\n\n### 1.\n\n爷爷每天吃 3 粒，72 粒可以吃（　）天。—\n",
+            "行内反引号": "## 一、计算题\n\n### 1.\n\n计算 `35 ÷ 5` 的得数是（　）。\n",
+            "开头省略号": "## 一、填空题\n\n### 1.\n\n（2）…… 小刚买了同种商品正好花了 18 元。\n",
+            "断头承接语": "## 一、填空题\n\n### 1.\n\n又来了 5 个小朋友加入，一共有（　）人。\n",
+            "未定义填序号": "## 一、填空题\n\n### 1.\n\n小刚买了同种商品花了 18 元，他可能买了（　）（填序号）。\n",
+            "空规律画图": "## 一、填空题\n\n### 1.\n\n按规律接着画 6 个图形，如果再画 2 个一共有（　）个。\n",
+            "超长口述数轴": "## 一、填空题\n\n### 1.\n\n〔数轴图：0、7、14、21、28、35、42、49，每大格7小格〕青蛙每次跳（　）格。\n",
+            "配图见下": "## 一、填空题\n\n### 1.\n\n妈妈至少带了（　）元。（上方配图见下；价格印在每盆盆栽正下方）\n",
+            "零数字定量题": "## 一、解决问题\n\n### 1.\n\n小玲从迈皋桥站出发坐地铁到玄武门站，从上车到下车一共要用多少时间？\n\n> 解：\n",
+            "估一估缺图": "## 一、选择题\n\n### 1.\n\n估一估，橘子大约有（　）个。① 800 ② 380 ③ 100\n",
         }
         bad_res23 = {
             k: _vr23.validate_redo_markdown(v, base_dir=t23_dir)["ok"]
@@ -2276,7 +2292,41 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
             "### 2.\n\n明明买了三本故事书，每本花去八元钱，一共多少钱？\n",
             base_dir=t23_dir,
         )
-        ok_bad23 = (not any(bad_res23.values())) and any("重复" in w for w in r_dup["warnings"])
+        # 正向不误杀：估一估含算式、填序号含 ①②、完整 (1)+(2)
+        pos_cases = {
+            "估一估算式": "## 一、计算题\n\n### 1.\n\n估一估，298 + 403 大约是多少？\n",
+            "填序号含选项": (
+                "## 一、填空题\n\n### 1.\n\n"
+                "① 桃树 4 行　② 桃树每行 5 棵。选择（　）和（　）（填序号）可以计算桃树棵数。\n"
+            ),
+            "完整双子问": (
+                "## 一、解决问题\n\n### 1.\n\n"
+                "王大伯栽了 4 行桃树，每行 5 棵。(1) 一共有多少棵桃树？(2) 再栽 6 棵一共有多少棵？\n\n> 解：\n"
+            ),
+        }
+        ok_pos23 = all(
+            (res := _vr23.validate_redo_markdown(v, base_dir=tmp))["ok"] and not res["warnings"]
+            for v in pos_cases.values()
+        )
+        # WARN 检查：孤立 (2)、多余单问 (1)、同目录 crops/ 有图但正文 0 图
+        r_orphan_sub2 = _vr23.validate_redo_markdown(
+            "## 一、填空题\n\n### 1.\n\n小芳买了 3 本书，每本 6 元，(2) 一共花了（　）元。\n",
+            base_dir=t23_dir,
+        )
+        r_extra_sub1 = _vr23.validate_redo_markdown(
+            "## 一、填空题\n\n### 1.\n\n(1) 小芳买了 3 本书，每本 6 元，一共花了（　）元。\n",
+            base_dir=t23_dir,
+        )
+        r_zero_img_crops = _vr23.validate_redo_markdown(
+            "## 一、填空题\n\n### 1.\n\n12 加 8 等于（　）。\n",
+            base_dir=t23_dir,
+        )
+        ok_warn23 = (
+            r_orphan_sub2["ok"] and any("孤立子问" in w for w in r_orphan_sub2["warnings"])
+            and r_extra_sub1["ok"] and any("多余的原卷子编号" in w for w in r_extra_sub1["warnings"])
+            and r_zero_img_crops["ok"] and any("未引用任何图片" in w for w in r_zero_img_crops["warnings"])
+        )
+        ok_bad23 = (not any(bad_res23.values())) and any("重复" in w for w in r_dup["warnings"]) and ok_pos23 and ok_warn23
 
         # 23c) build_redo_md.py 拦截空壳题 + 正常合并清洗/去重/分流/严格校验通过
         b_bad = _br23.build_redo_from_records(
@@ -2325,6 +2375,13 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                     "qtype": "应用题",
                     "stem": "1. 小明有 20 元，买了 3 本 5 元的本子，还剩多少元？",
                 }, ensure_ascii=False),
+                json.dumps({
+                    "page": "p05",
+                    "orig_no": "二、4",
+                    "qtype": "填空",
+                    "context": "商店里每支铅笔 2 元，每块橡皮 3 元。",
+                    "stem": "小华买了 4 支铅笔，用算式 `2 × 4` 计算，一共花了（　）元。—",
+                }, ensure_ascii=False),
             ]),
             encoding="utf-8",
         )
@@ -2350,7 +2407,10 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                 and "模糊题目" not in merged_txt
                 and "模糊题目" in chk_txt
                 and "`4." not in merged_txt
-                and "## 一、填空题（共 2 题）" in merged_txt
+                and "`2 × 4`" not in merged_txt
+                and "元。—" not in merged_txt
+                and "商店里每支铅笔 2 元，每块橡皮 3 元。\n小华买了 4 支铅笔" in merged_txt
+                and "## 一、填空题（共 3 题）" in merged_txt
                 and "## 二、解决问题（共 1 题）" in merged_txt
                 and "> 解：" in merged_txt
                 and 'class="q-inline"' in h_m

@@ -12,6 +12,7 @@
     "orig_no": "二、3",            // 可选：原卷题号（仅用于错误定位与家长核对清单）
     "status": "confirmed",         // confirmed（默认）| doubt | uncertain | skipped
     "qtype": "填空",               // 题型（自动归并为标准大题名）
+    "context": "公共题干或前提",   // 可选：公共题干/条件/图表，合并时自动拼在 stem 前，用于单问错题主动补全上下文
     "stem": "题干原文",            // 完整题干（confirmed 必填）
     "image": "crops/p07_q1.png",   // 可选：字符串或字符串列表
     "doubt_reason": "...",         // doubt/uncertain/skipped 时写入家长核对清单
@@ -41,6 +42,8 @@ import mistake_bank  # noqa: E402
 import validate_redo_md  # noqa: E402
 
 _BACKTICK_LINE_RE = re.compile(r"^`([^`]+)`$")
+_INLINE_BACKTICK_CLEAN_RE = re.compile(r"`([^`\n]+)`")
+_TRAILING_DASH_CLEAN_RE = re.compile(r"([）)。？?！!])\s*[—–]+\s*$|\s+[—–]+\s*$")
 _LEADING_QNO_STRIP_RE = re.compile(
     r"^\s*\d+\s*(?:[、．]|\.\s*(?=[\u4e00-\u9fff（(「“\"〔☆△○□]))"
 )
@@ -142,15 +145,18 @@ def _clean_stem_text(stem: str) -> str:
     if not raw_lines:
         return ""
 
-    # 1) 去除整行外层反引号
+    # 1) 去除整行外层反引号、行内反引号与行尾孤立破折号
     cleaned: list[str] = []
     for ln in raw_lines:
         stripped = ln.strip()
         m_bt = _BACKTICK_LINE_RE.match(stripped)
         if m_bt and len(stripped) >= 4:
-            cleaned.append(m_bt.group(1).strip())
+            cur = m_bt.group(1).strip()
         else:
-            cleaned.append(ln)
+            cur = ln
+        cur = _INLINE_BACKTICK_CLEAN_RE.sub(r"\1", cur)
+        cur = _TRAILING_DASH_CLEAN_RE.sub(lambda m: m.group(1) or "", cur).rstrip()
+        cleaned.append(cur)
 
     # 2) 剥离首行残留原卷小题号（保留 3.5 元等小数与 （1））
     if cleaned and _LEADING_QNO_STRIP_RE.match(cleaned[0]):
@@ -304,7 +310,13 @@ def build_redo_from_records(
             skipped.append(rec_copy)
             continue
 
-        cleaned_stem = _clean_stem_text(str(rec.get("stem") or ""))
+        context_raw = str(rec.get("context") or "").strip()
+        context_clean = _clean_stem_text(context_raw) if context_raw else ""
+        stem_clean = _clean_stem_text(str(rec.get("stem") or ""))
+        if context_clean and stem_clean:
+            cleaned_stem = stem_clean if stem_clean.startswith(context_clean) else f"{context_clean}\n{stem_clean}"
+        else:
+            cleaned_stem = stem_clean or context_clean
         images = _normalize_images(rec.get("image") or rec.get("images"))
         # 避免重复插入 stem 已引用的图片
         existing_imgs = {

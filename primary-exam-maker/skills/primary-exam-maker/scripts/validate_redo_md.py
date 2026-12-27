@@ -41,6 +41,7 @@ _REVIEW_RESIDUE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("整理过程语", re.compile(r"未错概览|本页其余题目均无|为孩子铅笔填写|最后一行为孩子自己")),
     ("裁切或辨认说明", re.compile(r"页边裁切|无法辨认|字迹下半部|前半被照片.*裁掉|上边缘裁切|大题题号在本页未印")),
     ("编注说明", re.compile(r"[（(]说明[：:]")),
+    ("原卷排版说明", re.compile(r"原卷排版[：:]|左栏一竖排|右栏一竖排|大括号括起|绿色圆角方框|中间一条竖线分隔")),
 ]
 _INTERNAL_MARKUP_RE = re.compile(r"\{\{(?:blank|workspace)\b|<div\b", re.IGNORECASE)
 
@@ -68,6 +69,8 @@ _PLACEHOLDER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("情境图占位", re.compile(r"情境图见")),
     ("线路图占位", re.compile(r"线路图见")),
     ("价目表见原占位", re.compile(r"价目表.*见原")),
+    ("配图见下占位", re.compile(r"(?:上方|下方|左边|右边)?配图见[上下左右]|图见[上下左右]")),
+    ("价格印在图上说明", re.compile(r"价格印在[^。！？\n]{0,12}[上下左右]方")),
 ]
 
 _ORIG_LOCATOR_RE = re.compile(
@@ -79,14 +82,25 @@ _ORIG_LOCATOR_RE = re.compile(
     r"|\d+(?:\s*[（(][^）)]*[）)])?"
     r")$"
 )
+_ORIG_LOCATOR_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"[一二三四五六七八九十]+、\s*(?:\d+\s*(?:中的|第[一二三四五六七八九十\d]+[空题式列行])?|直接写出得数|直接写得数|口算|填空题?|选择题?|判断题?|计算题?|看图列式|解决问题|应用题|操作与作图|拓展提优)"
+    r"|(?:判断题|填空题|选择题|计算题|应用题|操作题)[。：:\s]"
+    r")"
+)
+_TRAILING_DASH_RE = re.compile(r"(?:[）)。？?！!]\s*[—–]+|\s+[—–]+)\s*$")
+_INLINE_BACKTICK_RE = re.compile(r"`[^`\n]+`")
 _FALLBACK_STEM_RE = re.compile(
     r"^(?:请按题意直接作答[。.]?|同上(?:[（(]|$)|同(?:错题|第)\s*\d+|本题无文字题干)"
 )
 _TEXT_SUBSTITUTE_IMG_RE = re.compile(
-    r"〔[^〕]{0,24}(?:图|插图|方框|图形题)[^〕]{0,24}〕"
-    r"|[（(](?:[^）)]{0,12}图|图[：:][^）)]+|人物与对话框见图|本题无文字题干)[）)]"
-    r"|对话框内(?:印刷)?文字"
+    r"〔[^〕]*(?:图|插图|方框|图形题|数轴|圆圈|示例框)[^〕]*〕"
+    r"|[（(][^）)]*(?:图[：:]|人物与对话框见图|本题无文字题干|三条数轴|两幅图|小正方体图形|印有一个圆圈)[^）)]*[）)]"
+    r"|[（(][^）)]{0,12}图[）)]"
+    r"|对话框(?:内)?(?:印刷)?文字"
     r"|……\s*[（(]图[）)]\s*……"
+    r"|图\s*1\s*[：:][^\n]*图\s*2\s*[：:]"
+    r"|(?:^|\n)\s*表格[：:]"
 )
 _NON_PROSE_STEM_RE = re.compile(r"[0-9+\-×÷=＝<>＜＞□○＿_()（）?？]")
 _PUNCT_SPACE_RE = re.compile(r"[\s，。、；：！？,.!?;:'\"“”‘’—\-·（）()〔〕\[\]「」]+")
@@ -96,10 +110,31 @@ _HR_LINE_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 _IMG_MD_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 _VISUAL_REF_RE = re.compile(
     r"如图|下图|右图|图中|左图|看图|下面这些|下面的图(?!形)|观察下面的|在右面的|"
-    r"按下面的顺序|下面的顺序|如下表|下列图形|右面这幅|左面这幅|"
-    r"上面(?:的物品|这些图)|下面两条信息|表格如下|"
+    r"按下面的顺序|下面的顺序|如下的?顺序|如下表|下列图形|右面这幅|左面这幅|"
+    r"上面(?:的物品|这些图)|下面两条信息|表格如下|填入下表|填在下表|下表|"
+    r"先圈一圈|圈一圈|数塔|[（(][\s\u3000]*[）)]\s*号(?:板|气球|图形|卡片|图)|"
     r"算盘上表示的数|(?:下面|右面|左面)的?(?:算盘|计数器|数轴)|数轴上跳格|线路图|统计表"
 )
+_LEAD_SUBQ_PREFIX_RE = re.compile(r"^\s*[（(]\s*\d+\s*[）)]\s*")
+_LEAD_ELLIPSIS_RE = re.compile(r"^(?:……|\.{3,})")
+_DANGLING_ANAPHORA_RE = re.compile(r"^(?:又来了|还可以怎样|照样子[，,]?\s*写|他们一共|上面的?这些|接着再)")
+_FILL_INDEX_REQ_RE = re.compile(r"[（(]\s*填序号\s*[）)]")
+_OPTION_MARKER_RE = re.compile(r"[①②③④⑤⑥]|(?:^|[\s　])[A-D][.、．]")
+_MATH_OP_OR_EQ_RE = re.compile(r"[+＋\-－×÷=＝]")
+_GRAPHIC_SEQ_SYM_RE = re.compile(r"[△▲○●□■☆★◇◆▽▼]")
+_JUMP_NO_STEP_RE = re.compile(r"从数\s*[“\"']?\d+[”\"']?\s*开始跳")
+_JUMP_STEP_DEF_RE = re.compile(r"每次跳\s*\d+|每步\s*\d+")
+_VEHICLE_OPT_RE = re.compile(r"甲车.*乙车")
+_VEHICLE_DEF_RE = re.compile(r"甲车[^。！？\n]{0,12}(?:限乘|坐|人|座)")
+_QUANT_QUESTION_RE = re.compile(r"多少(?:时间|分钟|小时|元|角|米|厘米|千克|克)")
+_CN_UNIT_NUM_RE = re.compile(
+    r"[一二两三四五六七八九十百千半]\s*(?:分|分钟|秒|时|小时|元|角|米|厘米|克|千克|个|只|本|张|人|站|天|次|排|行|盒|袋|段|块|片|粒|条|幅)"
+)
+_BARE_EXPR_QUESTION_RE = re.compile(r"^算式\s*[\d+\-×÷=＝()（）\s\u4e00-\u9fff]{1,24}(?:解决的问题是|表示什么)")
+_ESTIMATE_VISUAL_RE = re.compile(r"估一估")
+_SUBQ_1_RE = re.compile(r"[（(]\s*1\s*[）)]")
+_SUBQ_GE2_RE = re.compile(r"[（(]\s*[2-9]\s*[）)]")
+_LEAD_SUBQ_1_RE = re.compile(r"^\s*[（(]\s*1\s*[）)]")
 _MD_TABLE_SEP_RE = re.compile(r"^\s*\|[\s:-]+\|")
 _MD_TABLE_ANY_RE = re.compile(r"\|[\s:-]+\|")
 _FIG_DIRECTIVE_RE = re.compile(r"\{\{fig_")
@@ -261,12 +296,47 @@ def check_item_stem(
     if m_vis and not has_visual:
         errs.append(f"含视觉指代词「{m_vis.group(0)}」，但缺少配图、Markdown 表格或 {{{{fig_...}}}} 指令")
 
-    # 8) 整段被反引号包裹
+    # 8) 行内或整行反引号包裹
     for ln in stem_lines:
         s = ln.strip()
-        if len(s) >= 12 and _BACKTICK_WRAP_RE.match(s):
-            errs.append(f"禁止用反引号包裹整行题干：{s[:40]}")
+        if _INLINE_BACKTICK_RE.search(s):
+            errs.append(f"禁止用反引号包裹题干或算式：{s[:40]}")
             break
+
+    # 8b) 原卷定位/题型前缀
+    if stem_lines and _ORIG_LOCATOR_PREFIX_RE.match(stem_lines[0].strip()):
+        errs.append(f"正文首行残留原卷大题定位或题型前缀：{stem_lines[0].strip()[:40]}")
+
+    # 8c) 行尾孤立破折号
+    for ln in stem_lines:
+        s = ln.strip()
+        if _TRAILING_DASH_RE.search(s):
+            errs.append(f"题干行尾残留孤立破折号「—」：{s[:40]}")
+            break
+
+    # 8d) 无图/无表时的上下文完整与可执行性检查
+    if not has_visual and stem_text:
+        body_after_subq = _LEAD_SUBQ_PREFIX_RE.sub("", stem_text, count=1).strip()
+        if _LEAD_ELLIPSIS_RE.match(body_after_subq):
+            errs.append("题干开头被省略号截断，缺少前置条件（请回溯原题补全上下文）")
+        if _DANGLING_ANAPHORA_RE.match(body_after_subq):
+            errs.append(f"题干以断头承接语开头、缺少前置上下文（请主动补全公共题干或与上一问合并）：{stem_text[:40]}")
+        if _FILL_INDEX_REQ_RE.search(stem_text) and not _OPTION_MARKER_RE.search(stem_text):
+            errs.append("要求「填序号」但题干未列出序号选项且无配图/表格（请补全选项上下文或配图）")
+        if re.search(r"先计算[，,]?\s*再按规律写算式|填出用不同乘法口诀计算的算式", stem_text) and not _MATH_OP_OR_EQ_RE.search(stem_text):
+            errs.append("仅有指令语、缺少原题算式，无法作答")
+        if "按规律接着画" in stem_text and not _GRAPHIC_SEQ_SYM_RE.search(stem_text):
+            errs.append("含「按规律接着画」但缺少原始图形序列或配图，无法作答")
+        if _JUMP_NO_STEP_RE.search(stem_text) and not _JUMP_STEP_DEF_RE.search(stem_text):
+            errs.append("跳格题缺少每次跳的格数或数轴配图，无法作答")
+        if _ESTIMATE_VISUAL_RE.search(stem_text) and not _MATH_OP_OR_EQ_RE.search(stem_text):
+            errs.append("「估一估」题缺少参照图或已知参照算式，无法作答")
+        if _VEHICLE_OPT_RE.search(stem_text) and not _VEHICLE_DEF_RE.search(stem_text):
+            errs.append("选项引用甲/乙车等图示对象，但题干未给出对应荷载条件且无配图")
+        if _QUANT_QUESTION_RE.search(stem_text) and not re.search(r"\d", stem_text) and not _CN_UNIT_NUM_RE.search(stem_text):
+            errs.append("定量计算题缺少任何已知数值与配图/表格，无法作答")
+        if _BARE_EXPR_QUESTION_RE.match(body_after_subq):
+            errs.append("算式反问题缺少前置情境上下文，无法作答（请补全公共题干或与上一问合并）")
 
     # 9) 正文首行残留原卷小题号
     if check_residual_qno and qno is not None and stem_lines:
@@ -274,6 +344,21 @@ def check_item_stem(
             errs.append(f"正文首行残留原卷小题号（请去掉原题号）：{stem_lines[0].strip()[:40]}")
 
     return errs
+
+
+def check_item_warnings(stem_lines: list[str]) -> list[str]:
+    """校验单道小题是否存在孤立子问或多余子编号，返回警告列表。"""
+    warns: list[str] = []
+    stem_text = "\n".join(ln.strip() for ln in stem_lines).strip()
+    if _SUBQ_GE2_RE.search(stem_text) and not _SUBQ_1_RE.search(stem_text):
+        warns.append(
+            "疑似孤立子问（含 (2)/(3) 但缺少 (1) 或前置公共题干；请回溯原题补全上下文或合并子问，若本题独立完整请去掉多余子编号）"
+        )
+    elif _LEAD_SUBQ_1_RE.match(stem_text) and not _SUBQ_GE2_RE.search(stem_text):
+        warns.append(
+            "单问题干保留了多余的原卷子编号 (1)（仅有一问请去掉 (1)，若原题另有子问请核对是否漏摘）"
+        )
+    return warns
 
 
 def validate_redo_markdown(
@@ -433,6 +518,9 @@ def validate_redo_markdown(
             for e in item_errs:
                 errors.append(f"L{it['lineno']}: 小题「{it['heading'][:24]}」{e}")
 
+            for w in check_item_warnings(stem_lines):
+                warnings.append(f"L{it['lineno']}: 小题「{it['heading'][:24]}」{w}")
+
             # 重复题干检测（WARN）
             norm = normalize_stem_for_dedup(stem_text)
             if len(norm) >= 10:
@@ -466,6 +554,18 @@ def validate_redo_markdown(
                 continue
             if resolved not in referenced_images:
                 warnings.append(f"配图目录存在未被引用的孤立图片：{img_file.name}")
+    elif base_dir is not None and images_checked == 0:
+        default_crops = base_dir / "crops"
+        if default_crops.is_dir():
+            crop_imgs = [
+                f for f in sorted(default_crops.iterdir())
+                if f.is_file() and f.suffix.lower() in _IMAGE_EXTS
+            ]
+            if crop_imgs:
+                warnings.append(
+                    f"同目录 crops/ 下存在 {len(crop_imgs)} 张配图，但本文未引用任何图片"
+                    "（请确认是否漏插配图，或显式传 --crops-dir 核对）"
+                )
 
     stats = {
         "sections": len(all_h2),

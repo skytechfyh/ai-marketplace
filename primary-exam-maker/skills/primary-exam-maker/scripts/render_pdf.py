@@ -374,8 +374,12 @@ def _enhance_question_leads(html_text: str) -> str:
     return "".join(out)
 
 
+_BLOCK_CODE_PROTECTED_RE = re.compile(
+    r"(<(?:pre|style|script)\b[^>]*>.*?</(?:pre|style|script)>)",
+    re.IGNORECASE | re.DOTALL,
+)
 _BARE_QNO_H3_RE = re.compile(
-    r"<h3>\s*(\d+\s*[.、．]|第\s*\d+\s*题)\s*</h3>\s*<p>([\s\S]*?)</p>",
+    r"<h3>\s*(\d+\s*[.、．]|第\s*\d+\s*题)\s*</h3>\s*<p(?:\s[^>]*)?>([\s\S]*?)</p>",
     re.IGNORECASE,
 )
 
@@ -394,7 +398,7 @@ def _inline_question_numbers(html_text: str) -> str:
             f'<div class="q-body"><p>{p_inner}</p></div></div>'
         )
 
-    chunks = _CODE_SVG_PROTECTED_RE.split(html_text)
+    chunks = _BLOCK_CODE_PROTECTED_RE.split(html_text)
     for i in range(0, len(chunks), 2):
         chunks[i] = _BARE_QNO_H3_RE.sub(_replace_q, chunks[i])
     return "".join(chunks)
