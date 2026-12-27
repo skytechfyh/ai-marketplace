@@ -132,13 +132,18 @@ python3 -I "$SKILL_DIR/scripts/plan_kp_drill.py" --subject english --grade 3 --t
 家长仅需把照片错题原样摘出放到新文档、不要答案/批改且不出变式时，**不走 `validate_exam.py` / `render_exam.py`，但必须通过 `validate_redo_md.py` 门禁**，且严格分离「孩子重做单」与「家长汇报」：
 1. **识别与剥离**：按红叉/圈画/指定题号提取原题，**剥离**手写答案、红笔批改、分数与姓名/班级/学校。**模糊/批改存疑题目不进入孩子重做单**，统一输出到对话汇报或独立 `<名称>_家长核对清单.md`，家长确认后再补入。跳过的大题与题数仅在对话中汇报。
 2. **配图零丢失（L1 → L2 → L3）**：规则图优先用 L1 矢量 `{{fig_...}}` 或 `figures/*.svg`；模糊/涂改/具象插画走 L2 `generate_figure.py`（精确个数/序列须 `preset=icon` + `compose` 并回检）；估算比例图或复杂原卷图走 L3 `preset=preserve-ratio` 或 `crop_image.py`（`--grid` 定位，`--rotate --auto-trim --adaptive-clean`；原卷含印刷红元素时禁用 `--remove-red`；支持 `--manifest`）。严禁写「图见原卷 pXX」或丢弃被涂改图，详见 [reference/figures.md](reference/figures.md)。
-3. **纯标准 Markdown 排版**：顶部仅留 `# 标题` + `> 姓名：＿＿＿  日期：＿＿＿  用时：＿＿分钟`；禁写来源路径、整理口径、跳过统计、照片页码（`p66`）、原卷名、原大题号、`{{blank}}`/`{{workspace}}`/`<div class="meta">` 及 4 空格缩进。按标准中文大题分组（如 `## 一、填空题`、`## 二、解决问题`），组内从 `### 1.` 连续编号并配 `![原题配图](crops/q1.png)`。应用题/拓展提优/操作题须写标准答题引用块（`> 解：` / `> 　` / `> 答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿`，画图题用 `> 画一画：`），`render_pdf.py` 自动美化为 `40mm` 虚线答题框。
-4. **校验门禁与渲染 PDF**：
-   ```bash
-   python3 "$SKILL_DIR/scripts/validate_redo_md.py" <重做单.md>
-   python3 "$SKILL_DIR/scripts/render_pdf.py" <重做单.md> --strict-images
-   ```
-   （`--strict-images` 遇到缺失或空配图直接阻断退出。）
+3. **纯标准 Markdown 排版**：顶部仅留 `# 标题` + `> 姓名：＿＿＿  日期：＿＿＿  用时：＿＿分钟`；禁写来源路径、整理口径、跳过统计、照片页码（`p66`）、原卷名、原大题号、批改/裁切说明、`{{blank}}`/`{{workspace}}`/`<div class="meta">`、4 空格缩进与反引号包裹整行题干。按标准中文大题分组（序号须从一连续递增，如 `## 一、填空题`、`## 二、解决问题`），组内从 `### 1.` 连续编号并配 `![原题配图](crops/q1.png)`；`render_pdf.py` 自动将裸题号 `### 1.` 与首段题干同行排版并保护短题干与答题框同页。**严禁只填原卷题号（`二、7`/`五、1`）、严禁用 `〔西瓜图〕` 等口述文字替图、严禁题干首行保留原卷小题号、Markdown 表格前必须空行**。应用题/拓展提优/操作题须写标准答题引用块（`> 解：` / `> 　` / `> 答：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿`，画图题用 `> 画一画：`），`render_pdf.py` 自动美化为 `40mm` 虚线答题框。
+4. **大批量合并、校验门禁与渲染 PDF**：
+   - ≥10 张照片或需分批续跑时，严禁手写临时正则脚本批量清洗 Markdown；应逐批写入 JSON/JSONL，再用 `build_redo_md.py` 确定性合并并分流家长核对清单：
+     ```bash
+     python3 "$SKILL_DIR/scripts/build_redo_md.py" batches/ --title "数学错题重做单" -o <重做单.md> --parent-checklist <家长核对清单.md>
+     ```
+   - 渲染前必须跑通校验门禁（可选 `--crops-dir <目录>` 检查孤立配图）：
+     ```bash
+     python3 "$SKILL_DIR/scripts/validate_redo_md.py" <重做单.md> --strict
+     python3 "$SKILL_DIR/scripts/render_pdf.py" <重做单.md> --strict-images
+     ```
+     （`--strict-images` 遇到缺失或空配图直接阻断退出。）
 5. **入库与重导**：`mistake_bank.py add` 的 `--wrong-answer`/`--correct-answer` 可留空（可传 `--image`/`--qtype`）；`export --redo` 默认 `--group-by type`（按标准题型分组、组内从 `1.` 编号）且 `--workspace-mm 40`（仅对应用/拓展/操作/综合题留答题区，填空/选择/判断不加多余大框）。
 
 ### 错题定向（F1：文字列题 + 图片识别 + 错题库持久化）

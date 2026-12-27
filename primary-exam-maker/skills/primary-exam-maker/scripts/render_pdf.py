@@ -374,6 +374,32 @@ def _enhance_question_leads(html_text: str) -> str:
     return "".join(out)
 
 
+_BARE_QNO_H3_RE = re.compile(
+    r"<h3>\s*(\d+\s*[.、．]|第\s*\d+\s*题)\s*</h3>\s*<p>([\s\S]*?)</p>",
+    re.IGNORECASE,
+)
+
+
+def _inline_question_numbers(html_text: str) -> str:
+    """将无属性裸题号 <h3>1.</h3> 与紧随的文本 <p> 合并为同行悬挂缩进结构，纯图段落保持原样。"""
+    def _replace_q(m: re.Match) -> str:
+        qno = m.group(1).strip()
+        p_inner = m.group(2)
+        if _VISUAL_INLINE_RE.search(p_inner):
+            plain = html.unescape(re.sub(r"<[^>]+>", "", p_inner)).strip(" \t\r\n\u3000\xa0")
+            if not plain:
+                return m.group(0)
+        return (
+            f'<div class="q-inline"><span class="q-no">{qno}</span>'
+            f'<div class="q-body"><p>{p_inner}</p></div></div>'
+        )
+
+    chunks = _CODE_SVG_PROTECTED_RE.split(html_text)
+    for i in range(0, len(chunks), 2):
+        chunks[i] = _BARE_QNO_H3_RE.sub(_replace_q, chunks[i])
+    return "".join(chunks)
+
+
 def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: bool = False) -> str:
     try:
         import markdown
@@ -390,6 +416,7 @@ def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: boo
     body = _enhance_answer_boxes(body)
     body = _enhance_fill_tables(body)
     body = _enhance_question_leads(body)
+    body = _inline_question_numbers(body)
     css = CSS.read_text(encoding="utf-8")
     css = css.replace("__CROSS__", directives.CROSS_URI).replace("__PYLINES__", directives.PINYIN_URI)
     return f"<!doctype html><html lang='zh'><head><meta charset='utf-8'><style>{css}</style></head><body>{body}</body></html>"

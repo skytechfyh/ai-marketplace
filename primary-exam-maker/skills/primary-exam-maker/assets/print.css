@@ -219,3 +219,14 @@ blockquote.answer-box {
   break-inside: avoid;
 }
 blockquote.answer-box p { margin: 0; }
+
+/* 纯题重做单：裸题号 <h3>1.</h3> 自动与首段题干同行（悬挂缩进） */
+.q-inline { display: flex; align-items: baseline; gap: 1.5mm; margin: 3.5mm 0 1.5mm; break-inside: avoid; }
+.q-inline > .q-no { flex: 0 0 auto; font-weight: bold; white-space: nowrap; }
+.q-inline > .q-body { flex: 1 1 auto; min-width: 0; }
+.q-inline > .q-body > p { margin: 0; }
+.q-inline:has(+ p > img),
+.q-inline:has(+ .fig),
+.q-inline:has(+ table.fill-table),
+.q-inline:has(+ blockquote.answer-box),
+p:has(+ blockquote.answer-box) { break-after: avoid; }

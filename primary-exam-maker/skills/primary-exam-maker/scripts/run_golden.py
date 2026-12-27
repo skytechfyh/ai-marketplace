@@ -2197,6 +2197,175 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         c22_detail = str(exc)
     rep.add("render_pdf 符号比较/引用□/空括号与辅助校验增强", PASS if ok_22 else FAIL, c22_detail)
 
+    # 23) 重做单同行题号、强校验门禁与 build_redo_md 端到端合并
+    ok_23 = False
+    c23_detail = ""
+    try:
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import build_redo_md as _br23
+        import render_pdf as _rp23
+        import validate_redo_md as _vr23
+
+        # 23a) render_pdf 裸题号同行合并（纯图段落不误并，带标题 h3 不改动）
+        h_in = _rp23.build_html(
+            "## 一、填空题（共 3 题）\n\n"
+            "### 1.\n\n小明有 5 个苹果。\n\n"
+            "### 2.\n\n"
+            '<p><img src="data:image/png;base64,AA=="></p>\n\n'
+            "### 3. 带标题小题\n\n正文内容。\n"
+        ).split("<body>", 1)[1]
+        ok_inline = (
+            h_in.count('class="q-inline"') == 1
+            and '<span class="q-no">1.</span>' in h_in
+            and '<div class="q-body"><p>小明有 5 个苹果。</p></div>' in h_in
+            and "<h3>2.</h3>" in h_in
+            and "<h3>3. 带标题小题</h3>" in h_in
+        )
+
+        # 23b) validate_redo_md 新增拦截项 + 小数不误杀 + 重复题干/孤立图 WARN
+        t23_dir = tmp / "redo_v10"
+        t23_crops = t23_dir / "crops"
+        t23_crops.mkdir(parents=True, exist_ok=True)
+        (t23_crops / "used.png").write_bytes(_make_tiny_png(6, 6))
+        (t23_crops / "orphan.png").write_bytes(_make_tiny_png(6, 6))
+
+        base_good = (
+            "# 测试重做单\n\n"
+            "> 姓名：＿＿＿　日期：＿＿＿\n\n"
+            "## 一、填空题（共 2 题）\n\n"
+            "### 1.\n\n3.5 元比 2.1 元多（　）元。\n\n"
+            "![图](crops/used.png)\n\n"
+            "### 2.\n\n明明买了 3 本书，每本 6 元，一共（　）元。\n"
+        )
+        r_ok23 = _vr23.validate_redo_markdown(base_good, base_dir=t23_dir, crops_dir=t23_crops)
+        ok_base23 = (
+            r_ok23["ok"]
+            and any("orphan.png" in w for w in r_ok23["warnings"])
+        )
+
+        bad_new = {
+            "空题干": "## 一、解决问题\n\n### 1.\n\n> 解：\n>\n> 答：＿＿＿＿\n",
+            "原卷定位符": "## 一、填空题\n\n### 1.\n\n二、7\n",
+            "原卷定位符2": "## 一、解决问题\n\n### 1.\n\n五、1（表格部分，9分）\n\n> 解：\n",
+            "兜底占位语": "## 一、填空题\n\n### 1.\n\n请按题意直接作答。\n",
+            "过短主题": "## 一、填空题\n\n### 1.\n\n小红花换奖章\n",
+            "批改残留": "## 一、填空题\n\n### 1.\n\n12 个苹果分给 3 人，红叉与红箭头为讲解规律批注。\n",
+            "裁切说明": "## 一、填空题\n\n### 1.\n\n……（此行仅剩字迹下半部，无法辨认）……剩 38 袋？\n",
+            "口述替图": "## 一、填空题\n\n### 1.\n\n〔草莓图〕+〔草莓图〕= 10，求草莓代表几？\n",
+            "扩充视觉词": "## 一、填空题\n\n### 1.\n\n按下列图形这样摆下去，第 8 个是（　）。\n",
+            "首行原题号": "## 一、填空题\n\n### 1.\n\n4. 乐乐有 12 颗糖，分给 3 个小朋友。\n",
+            "反引号包裹": "## 一、填空题\n\n### 1.\n\n`乐乐有 12 颗糖，分给 3 个小朋友，每人几颗？`\n",
+            "表格前缺空行": (
+                "## 一、填空题\n\n### 1.\n\n"
+                "先把表格补充完整。\n"
+                "| A | B |\n|---|---|\n| 1 | （　） |\n"
+            ),
+            "大题跳号": (
+                "## 一、填空题\n\n### 1.\n\n1 加 1 等于（　）。\n\n"
+                "## 三、解决问题\n\n### 1.\n\n小明有 5 元，买了 2 元铅笔，剩多少？\n\n> 解：\n"
+            ),
+        }
+        bad_res23 = {
+            k: _vr23.validate_redo_markdown(v, base_dir=t23_dir)["ok"]
+            for k, v in bad_new.items()
+        }
+        r_dup = _vr23.validate_redo_markdown(
+            "## 一、填空题\n\n"
+            "### 1.\n\n明明买了三本故事书，每本花去八元钱，一共多少钱？\n\n"
+            "### 2.\n\n明明买了三本故事书，每本花去八元钱，一共多少钱？\n",
+            base_dir=t23_dir,
+        )
+        ok_bad23 = (not any(bad_res23.values())) and any("重复" in w for w in r_dup["warnings"])
+
+        # 23c) build_redo_md.py 拦截空壳题 + 正常合并清洗/去重/分流/严格校验通过
+        b_bad = _br23.build_redo_from_records(
+            [{"page": "p12", "orig_no": "二、7", "qtype": "填空", "stem": "二、7"}],
+            title="测试单",
+            base_dir=t23_dir,
+        )
+        ok_b_reject = (not b_bad["ok"]) and any("p12" in e for e in b_bad["errors"])
+
+        b_dir = tmp / "build_in"
+        b_dir.mkdir(parents=True, exist_ok=True)
+        (b_dir / "batch1.json").write_text(json.dumps([
+            {
+                "page": "p01",
+                "orig_no": "1",
+                "qtype": "填空",
+                "stem": "`4. 乐乐有 12 颗糖，平均分给 3 个小朋友，每人（　）颗。`",
+            },
+            {
+                "page": "p01",
+                "orig_no": "2",
+                "qtype": "填空",
+                "stem": "先把表格补充完整。\n| 姓名 | 第一次 | 总计 |\n|---|---|---|\n| 小芳 | 35 | （　） |",
+            },
+            {
+                "page": "p02",
+                "orig_no": "3",
+                "qtype": "填空",
+                "status": "doubt",
+                "stem": "模糊题目",
+                "doubt_reason": "字迹模糊",
+            },
+        ], ensure_ascii=False), encoding="utf-8")
+        (b_dir / "batch2.jsonl").write_text(
+            "\n".join([
+                json.dumps({
+                    "page": "p03",
+                    "orig_no": "二、1",
+                    "qtype": "填空",
+                    "stem": "乐乐有 12 颗糖，平均分给 3 个小朋友，每人（　）颗。",
+                    "image": "crops/used.png",
+                }, ensure_ascii=False),
+                json.dumps({
+                    "page": "p04",
+                    "orig_no": "五、1",
+                    "qtype": "应用题",
+                    "stem": "1. 小明有 20 元，买了 3 本 5 元的本子，还剩多少元？",
+                }, ensure_ascii=False),
+            ]),
+            encoding="utf-8",
+        )
+        out_md23 = t23_dir / "merged_redo.md"
+        out_chk23 = t23_dir / "parent_check.md"
+        rc_b, _ = run([
+            sys.executable, str(SCRIPTS / "build_redo_md.py"),
+            str(b_dir), "--title", "合并测试单",
+            "-o", str(out_md23),
+            "--parent-checklist", str(out_chk23),
+            "--strict",
+        ], env=env)
+        ok_b_merge = False
+        if rc_b == 0 and out_md23.is_file() and out_chk23.is_file():
+            merged_txt = out_md23.read_text(encoding="utf-8")
+            chk_txt = out_chk23.read_text(encoding="utf-8")
+            vr_m = _vr23.validate_redo_markdown(merged_txt, base_dir=t23_dir)
+            h_m = _rp23.build_html(merged_txt, base_dir=t23_dir, strict_images=True)
+            ok_b_merge = (
+                vr_m["ok"]
+                and not vr_m["warnings"]
+                and "crops/used.png" in merged_txt
+                and "模糊题目" not in merged_txt
+                and "模糊题目" in chk_txt
+                and "`4." not in merged_txt
+                and "## 一、填空题（共 2 题）" in merged_txt
+                and "## 二、解决问题（共 1 题）" in merged_txt
+                and "> 解：" in merged_txt
+                and 'class="q-inline"' in h_m
+            )
+
+        ok_23 = ok_inline and ok_base23 and ok_bad23 and ok_b_reject and ok_b_merge
+        if not ok_23:
+            c23_detail = (
+                f"inline={ok_inline} base={ok_base23} bad={ok_bad23}({bad_res23}) "
+                f"reject={ok_b_reject} merge={ok_b_merge}(rc={rc_b})"
+            )
+    except Exception as exc:
+        c23_detail = str(exc)
+    rep.add("重做单同行题号/强门禁/build_redo_md 合并校验", PASS if ok_23 else FAIL, c23_detail)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
