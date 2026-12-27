@@ -404,6 +404,24 @@ def _inline_question_numbers(html_text: str) -> str:
     return "".join(chunks)
 
 
+_P_BLOCK_RE = re.compile(r"(<p\b[^>]*>)([\s\S]*?)(</p>)", re.IGNORECASE)
+_OPTION_NEWLINE_RE = re.compile(
+    r"(?<!<br>)(?<!<br/>)(?<!<br />)[ \t]*\r?\n(?=[ \t]*(?:[①②③④⑤⑥⑦⑧⑨⑩]|[A-F][.、．](?![A-Za-z0-9])))"
+)
+
+
+def _preserve_option_line_breaks(html_text: str) -> str:
+    """将段落内单换行分隔的 ①/②/③ 或 A./B./C. 选项转为 <br />，防止多行选项粘成一行。"""
+    def _fix_p(m: re.Match) -> str:
+        inner = _OPTION_NEWLINE_RE.sub("<br />\n", m.group(2))
+        return f"{m.group(1)}{inner}{m.group(3)}"
+
+    chunks = _PROTECTED_HTML_RE.split(html_text)
+    for i in range(0, len(chunks), 2):
+        chunks[i] = _P_BLOCK_RE.sub(_fix_p, chunks[i])
+    return "".join(chunks)
+
+
 def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: bool = False) -> str:
     try:
         import markdown
@@ -416,6 +434,7 @@ def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: boo
         directives.expand(md_text), extensions=["tables", "sane_lists", "md_in_html"]
     )
     body = _inline_local_images(body, base_dir, strict=strict_images)
+    body = _preserve_option_line_breaks(body)
     body = _enhance_pure_md_blanks(body)
     body = _enhance_answer_boxes(body)
     body = _enhance_fill_tables(body)

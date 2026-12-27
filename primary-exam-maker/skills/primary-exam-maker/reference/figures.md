@@ -29,7 +29,7 @@
 | `fig_angle` | `angle` | `deg`, `show="no"`, `label=""` | 角（1–359°，90° 自动画直角符号） |
 | `fig_grid` | `grid` | `rows`, `cols`, `cell=5`, `shade=""`, `axis=""`, `haxis=""` | 方格纸（对称/平移/面积，`shade='r,c;r,c'`） |
 | `fig_fraction` | `fraction` | `n`, `d`, `shape="circle"`, `show="no"` | 分数图（`circle` 或 `rect`，`d` 1–12） |
-| `fig_numline` | `numline` | `min`, `max`, `step=1`, `marks=""`, `labels="all"`, `hide=""`, `jumps=""`, `subticks="1"` | 数射线/数轴。`subticks`（1–10）画细分刻度（主×细分 ≤120）；`jumps` 支持 `"0-7,7-14"` 或简写 `"0:7:4"`（起点:步长:跳数）画跳格箭头弧线 |
+| `fig_numline` | `numline` | `min`, `max`, `step=1`, `marks=""`, `labels="all"`, `hide=""`, `jumps=""`, `subticks="1"` | 数射线/数轴。`subticks`（1–10）画细分刻度（主×细分 ≤120）；`jumps` 支持 `"0-7,7-14"` 或简写 `"0:7:4"`（起点:步长:跳数，反向/除法可用负步长如 `"56:-8:7"`）画跳格箭头弧线。**看图列式/填算式场景必须填写 `jumps`/`marks`/`hide`，严禁输出无语义的空刻度尺** |
 | `fig_cubes` | `cubes` | `layout="2,1;1,3"`, `size=5` | 等轴测立体正方体（≤4 行×5 列，每摞 ≤5 层） |
 | `fig_counter` | `counter` | `places="百位,十位,个位"`, `beads=""`, `label=""` | 计数器（2–5 个数位；`beads` 留空画空计数器，每柱 0–9 颗珠） |
 | `fig_target` | `target` | `rings="100,10,1"`, `hits=""`, `title=""`, `group=""` | 射击靶盘（2–5 环；单靶 `hits='100:2,10:3,1:1'`；多靶对比 `group='丽丽@100:2,10:3|萌萌@100:3,1:4'`，1–3 个靶，弹孔自动避开 12 点钟数字） |

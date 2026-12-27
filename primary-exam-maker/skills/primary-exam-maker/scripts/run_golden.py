@@ -2207,23 +2207,36 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         import render_pdf as _rp23
         import validate_redo_md as _vr23
 
-        # 23a) render_pdf 裸题号同行合并（含行内 <code> 仍合并；纯图段落不误并，带标题 h3 不改动）
+        # 23a) render_pdf 裸题号同行合并（含行内 <code> 仍合并；纯图段落不误并，带标题 h3 不改动）+ 选项单换行保真 + 反向跳步数轴
+        import directives as _dir23
+
         h_in = _rp23.build_html(
-            "## 一、填空题（共 4 题）\n\n"
+            "## 一、填空题（共 6 题）\n\n"
             "### 1.\n\n小明有 5 个苹果。\n\n"
             "### 2.\n\n"
             '<p><img src="data:image/png;base64,AA=="></p>\n\n'
             "### 3. 带标题小题\n\n正文内容。\n\n"
-            "### 4.\n\n计算 `35 ÷ 5 × 9` 的得数是（　）。\n"
+            "### 4.\n\n计算 `35 ÷ 5 × 9` 的得数是（　）。\n\n"
+            "### 5.\n\n下面哪组不能凑出 24？（　）\n① 2　2　6\n② 3　4　6　7\nA. 甲\nB. 乙\n\n"
+            "### 6.\n\n选出正确答案：① 甲　② 乙\n"
         ).split("<body>", 1)[1]
+        nl_rev = _dir23.expand("{{fig_numline min=0 max=56 step=8 labels=all jumps=56:-8:7}}")
         ok_inline = (
-            h_in.count('class="q-inline"') == 2
+            h_in.count('class="q-inline"') == 4
             and '<span class="q-no">1.</span>' in h_in
             and '<div class="q-body"><p>小明有 5 个苹果。</p></div>' in h_in
             and '<span class="q-no">4.</span>' in h_in
             and "<h3>4.</h3>" not in h_in
             and "<h3>2.</h3>" in h_in
             and "<h3>3. 带标题小题</h3>" in h_in
+            and "<br />\n① 2" in h_in
+            and "<br />\n② 3" in h_in
+            and "<br />\nA. 甲" in h_in
+            and "<br />\nB. 乙" in h_in
+            and "正确答案：① 甲" in h_in
+            and "<br />\n① 甲" not in h_in
+            and "<svg" in nl_rev
+            and nl_rev.count("<path d='M ") == 15  # 1 轴箭头 + 7 跳格弧线 + 7 弧线箭头
         )
 
         # 23b) validate_redo_md 新增拦截项 + 小数不误杀 + 重复题干/孤立图 WARN
@@ -2281,6 +2294,10 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
             "配图见下": "## 一、填空题\n\n### 1.\n\n妈妈至少带了（　）元。（上方配图见下；价格印在每盆盆栽正下方）\n",
             "零数字定量题": "## 一、解决问题\n\n### 1.\n\n小玲从迈皋桥站出发坐地铁到玄武门站，从上车到下车一共要用多少时间？\n\n> 解：\n",
             "估一估缺图": "## 一、选择题\n\n### 1.\n\n估一估，橘子大约有（　）个。① 800 ② 380 ③ 100\n",
+            "裸数轴无跳步": "## 一、看图列式\n\n### 1.\n\n{{fig_numline min=0 max=56 step=8 labels=all}}\n□○□=□（　　）\n",
+            "裸数轴空jumps": '## 一、看图列式\n\n### 1.\n\n{{fig_numline min=0 max=56 step=8 labels=all jumps=""}}\n□○□=□\n',
+            "看图列式无图": "## 一、看图列式\n\n### 1.\n\n下面几组数中不能得出 24 的是（　）。（填序号）\n① 2　2　6\n② 3　4　6　7\n",
+            "口述总答案框": "## 一、操作与作图\n\n### 1.\n\n36＋12＝□（总答案框）；左半部分 30＋10＝□；右半部分 36＋10＝□\n\n> 画一画：\n",
         }
         bad_res23 = {
             k: _vr23.validate_redo_markdown(v, base_dir=t23_dir)["ok"]
@@ -2303,6 +2320,9 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
                 "## 一、解决问题\n\n### 1.\n\n"
                 "王大伯栽了 4 行桃树，每行 5 棵。(1) 一共有多少棵桃树？(2) 再栽 6 棵一共有多少棵？\n\n> 解：\n"
             ),
+            "数轴含正向跳步": "## 一、看图列式\n\n### 1.\n\n{{fig_numline min=0 max=56 step=8 labels=all jumps=0:8:7}}\n□○□=□\n",
+            "数轴含反向跳步": "## 一、看图列式\n\n### 1.\n\n{{fig_numline min=0 max=56 step=8 labels=all jumps=56:-8:7}}\n□○□=□\n",
+            "数轴标点作图题": "## 一、操作与作图\n\n### 1.\n\n在下面的数轴上标出 16 和 40 的位置。\n\n{{fig_numline min=0 max=56 step=8 labels=all}}\n\n> 画一画：\n",
         }
         ok_pos23 = all(
             (res := _vr23.validate_redo_markdown(v, base_dir=tmp))["ok"] and not res["warnings"]
@@ -2328,13 +2348,27 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         )
         ok_bad23 = (not any(bad_res23.values())) and any("重复" in w for w in r_dup["warnings"]) and ok_pos23 and ok_warn23
 
-        # 23c) build_redo_md.py 拦截空壳题 + 正常合并清洗/去重/分流/严格校验通过
+        # 23c) build_redo_md.py 拦截空壳题、裸数轴、无图看图列式 + 正常合并清洗/去重/分流/严格校验通过
         b_bad = _br23.build_redo_from_records(
             [{"page": "p12", "orig_no": "二、7", "qtype": "填空", "stem": "二、7"}],
             title="测试单",
             base_dir=t23_dir,
         )
-        ok_b_reject = (not b_bad["ok"]) and any("p12" in e for e in b_bad["errors"])
+        b_bad_nl = _br23.build_redo_from_records(
+            [{"page": "p13", "orig_no": "四、2", "qtype": "看图列式", "stem": "{{fig_numline min=0 max=56 step=8 labels=all}}\n□○□=□"}],
+            title="测试单",
+            base_dir=t23_dir,
+        )
+        b_bad_novis = _br23.build_redo_from_records(
+            [{"page": "p14", "orig_no": "四、1", "qtype": "看图列式", "stem": "下面哪组不能得出 24？（　）（填序号）\n① 2　2　6\n② 3　4　6　7"}],
+            title="测试单",
+            base_dir=t23_dir,
+        )
+        ok_b_reject = (
+            (not b_bad["ok"]) and any("p12" in e for e in b_bad["errors"])
+            and (not b_bad_nl["ok"]) and any("p13" in e and "fig_numline" in e for e in b_bad_nl["errors"])
+            and (not b_bad_novis["ok"]) and any("p14" in e and "看图列式" in e for e in b_bad_novis["errors"])
+        )
 
         b_dir = tmp / "build_in"
         b_dir.mkdir(parents=True, exist_ok=True)

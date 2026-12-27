@@ -336,6 +336,7 @@ def build_redo_from_records(
             full_lines,
             heading="1.",
             qno=1,
+            section_title=canonical,
             check_residual_qno=True,
         )
         # 检查图片是否存在且非空

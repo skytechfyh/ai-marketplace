@@ -95,11 +95,13 @@ _FALLBACK_STEM_RE = re.compile(
 )
 _TEXT_SUBSTITUTE_IMG_RE = re.compile(
     r"〔[^〕]*(?:图|插图|方框|图形题|数轴|圆圈|示例框)[^〕]*〕"
-    r"|[（(][^）)]*(?:图[：:]|人物与对话框见图|本题无文字题干|三条数轴|两幅图|小正方体图形|印有一个圆圈)[^）)]*[）)]"
+    r"|[（(][^）)]*(?:图[：:]|人物与对话框见图|本题无文字题干|三条数轴|两幅图|小正方体图形|印有一个圆圈|总答案框|答案框|框图|示意框)[^）)]*[）)]"
     r"|[（(][^）)]{0,12}图[）)]"
     r"|对话框(?:内)?(?:印刷)?文字"
     r"|……\s*[（(]图[）)]\s*……"
     r"|图\s*1\s*[：:][^\n]*图\s*2\s*[：:]"
+    r"|左半部分[^\n]{1,80}右半部分"
+    r"|上半部分[^\n]{1,80}下半部分"
     r"|(?:^|\n)\s*表格[：:]"
 )
 _NON_PROSE_STEM_RE = re.compile(r"[0-9+\-×÷=＝<>＜＞□○＿_()（）?？]")
@@ -138,6 +140,15 @@ _LEAD_SUBQ_1_RE = re.compile(r"^\s*[（(]\s*1\s*[）)]")
 _MD_TABLE_SEP_RE = re.compile(r"^\s*\|[\s:-]+\|")
 _MD_TABLE_ANY_RE = re.compile(r"\|[\s:-]+\|")
 _FIG_DIRECTIVE_RE = re.compile(r"\{\{fig_")
+_FIG_NUMLINE_RE = re.compile(r"\{\{fig_numline\b([^}]*)\}\}")
+_NUMLINE_SEMANTIC_PARAM_RE = re.compile(
+    r"\b(?:jumps|marks|hide)\s*=\s*(?:\"[^\"]+\"|'[^']+'|[^\s\"'}]+)"
+)
+_NUMLINE_BLANK_LABELS_RE = re.compile(r"\blabels\s*=\s*[\"']?(?:ends|none)[\"']?")
+_NUMLINE_DRAW_PROMPT_RE = re.compile(
+    r"(?:在(?:下面|上面)?的?(?:数轴|数射线|直线)上?(?:标出|画|表示|找一找|指出)|标出[^。！？\n]{0,16}位置|画一画)"
+)
+_VISUAL_REQUIRED_SECTION_RE = re.compile(r"看图列式|看图写算式|看图计算|看图填空")
 
 _WORKSPACE_SECTION_RE = re.compile(r"解决问题|应用题|解答题|拓展提优|操作|画图|按要求")
 _ANSWER_BOX_RE = re.compile(
@@ -248,6 +259,7 @@ def check_item_stem(
     *,
     heading: str = "",
     qno: int | None = None,
+    section_title: str = "",
     check_residual_qno: bool = True,
 ) -> list[str]:
     """校验单道小题有效题干（不含答题框），返回错误描述列表。供 build_redo_md.py 复用。"""
@@ -295,6 +307,25 @@ def check_item_stem(
     m_vis = _VISUAL_REF_RE.search(stem_text)
     if m_vis and not has_visual:
         errs.append(f"含视觉指代词「{m_vis.group(0)}」，但缺少配图、Markdown 表格或 {{{{fig_...}}}} 指令")
+
+    # 7b) 看图列式大题强制有图
+    if section_title and _VISUAL_REQUIRED_SECTION_RE.search(section_title) and not has_visual:
+        errs.append(
+            f"位于「{section_title}」大题下，但缺少配图、表格或 {{{{fig_...}}}} 图形指令（纯文字题请归入对应题型，如选择题/填空题/解决问题）"
+        )
+
+    # 7c) 裸数轴拦截（fig_numline 缺少 jumps/marks/hide 且非填刻度/作图题）
+    for m_nl in _FIG_NUMLINE_RE.finditer(stem_text):
+        nl_args = m_nl.group(1)
+        if (
+            not _NUMLINE_SEMANTIC_PARAM_RE.search(nl_args)
+            and not _NUMLINE_BLANK_LABELS_RE.search(nl_args)
+            and not _NUMLINE_DRAW_PROMPT_RE.search(stem_text)
+        ):
+            errs.append(
+                "数轴指令 {{fig_numline}} 缺少 jumps/marks/hide 参数，仅含空刻度尺无法作答（看图列式请补 jumps=起点:步长:跳数，反向可用负步长如 jumps=56:-8:7）"
+            )
+            break
 
     # 8) 行内或整行反引号包裹
     for ln in stem_lines:
@@ -513,6 +544,7 @@ def validate_redo_markdown(
                 stem_lines,
                 heading=it["heading"],
                 qno=it["qno"],
+                section_title=sec_title,
                 check_residual_qno=True,
             )
             for e in item_errs:
