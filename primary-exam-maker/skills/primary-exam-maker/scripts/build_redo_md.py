@@ -38,8 +38,11 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import directives  # noqa: E402
 import mistake_bank  # noqa: E402
 import validate_redo_md  # noqa: E402
+
+_NONFIRST_ORIG_SUBQ_RE = re.compile(r"(?:[（(]\s*[2-9]\s*[）)]|[②③④⑤⑥⑦⑧⑨])\s*$")
 
 _BACKTICK_LINE_RE = re.compile(r"^`([^`]+)`$")
 _INLINE_BACKTICK_CLEAN_RE = re.compile(r"`([^`\n]+)`")
@@ -60,8 +63,8 @@ _WORKSPACE_DIRECTIVES = (
     "{{tupian_xuanzi",
     "{{lianxian",
 )
-_ANSWER_BOX_PREFIX_RE = re.compile(r"^>\s*(?:\*\*)?(?:解|列式|解答|列式解答|画一画|作答区|写一写)[：:]")
 _FULLWIDTH_LINE_RE = re.compile(r"＿{6,}")
+_BQ_FW_SPACE_LINE_RE = re.compile(r">[ \t]*\u3000+[ \t]*")
 
 
 def _collect_input_files(inputs: list[Path]) -> list[Path]:
@@ -136,7 +139,10 @@ def _load_records_from_file(path: Path) -> list[dict[str, Any]]:
 
 def _clean_stem_text(stem: str) -> str:
     """确定性清洗：去整行外层反引号、剥离首行残留原卷题号、在表格前自动补空行。"""
-    raw_lines = [ln.rstrip() for ln in str(stem or "").replace("\r\n", "\n").splitlines()]
+    raw_lines = [
+        "> 　" if _BQ_FW_SPACE_LINE_RE.fullmatch(ln) else ln.rstrip()
+        for ln in str(stem or "").replace("\r\n", "\n").splitlines()
+    ]
     # 去除首尾空行
     while raw_lines and not raw_lines[0].strip():
         raw_lines.pop(0)
@@ -145,10 +151,18 @@ def _clean_stem_text(stem: str) -> str:
     if not raw_lines:
         return ""
 
-    # 1) 去除整行外层反引号、行内反引号与行尾孤立破折号
+    # 1) 去除整行外层反引号、行内反引号与行尾孤立破折号；保留引用块全角留白行，折叠连续空引用行
     cleaned: list[str] = []
     for ln in raw_lines:
+        if _BQ_FW_SPACE_LINE_RE.fullmatch(ln):
+            cleaned.append("> 　")
+            continue
         stripped = ln.strip()
+        if stripped == ">":
+            if cleaned and cleaned[-1] == ">":
+                continue
+            cleaned.append(">")
+            continue
         m_bt = _BACKTICK_LINE_RE.match(stripped)
         if m_bt and len(stripped) >= 4:
             cur = m_bt.group(1).strip()
@@ -276,6 +290,8 @@ def build_redo_from_records(
     exclude_types: list[str] | None = None,
     crops_dir: Path | None = None,
     strict: bool = False,
+    materialize_figs: bool = False,
+    figures_dir: Path | None = None,
 ) -> dict[str, Any]:
     """将结构化错题记录组装为重做单 Markdown，并完成逐条预检与终审校验。"""
     exc_list = exclude_types or []
@@ -286,6 +302,7 @@ def build_redo_from_records(
     doubts: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     item_errors: list[str] = []
+    build_warnings: list[str] = []
 
     for rec in records:
         status = str(rec.get("status") or "confirmed").strip().lower()
@@ -359,6 +376,16 @@ def build_redo_from_records(
                 item_errors.append(f"[{src} | {page} | {orig_no}] {e}（摘要：{snippet}）")
             continue
 
+        if (
+            _NONFIRST_ORIG_SUBQ_RE.search(orig_no)
+            and not context_clean
+            and not rec.get("standalone")
+            and not validate_redo_md._SUBQ_1_RE.search(cleaned_stem)
+        ):
+            build_warnings.append(
+                f"[{src} | {page} | {orig_no}] 非首子问缺少 context 公共题干（若本题独立完整请标 \"standalone\": true，否则请补全上下文或标 doubt）"
+            )
+
         confirmed.append({
             "qtype": canonical,
             "stem_lines": full_lines,
@@ -421,13 +448,16 @@ def build_redo_from_records(
             md_lines.extend(item["stem_lines"])
             stem_joined = "\n".join(item["stem_lines"])
             has_layout = any(tok in stem_joined for tok in _WORKSPACE_DIRECTIVES)
-            has_box = any(_ANSWER_BOX_PREFIX_RE.match(ln.strip()) for ln in item["stem_lines"])
+            has_box = any(validate_redo_md._ANSWER_BOX_RE.match(ln.strip()) for ln in item["stem_lines"])
             has_line = bool(_FULLWIDTH_LINE_RE.search(stem_joined))
+            calc_ws = validate_redo_md.needs_calc_workspace(stem_joined, qt)
             explicit_ws = item["needs_workspace"]
             if explicit_ws is True:
                 add_ws = not (has_box or has_layout)
             elif explicit_ws is False:
                 add_ws = False
+            elif calc_ws:
+                add_ws = not (has_box or has_layout)
             else:
                 add_ws = (
                     qt not in mistake_bank._INLINE_ANSWER_QTYPES
@@ -436,7 +466,12 @@ def build_redo_from_records(
                 )
             if add_ws:
                 md_lines.append("")
-                if qt == "操作与作图":
+                if calc_ws:
+                    calc_label = validate_redo_md.calc_workspace_label(stem_joined)
+                    md_lines.append(f"> {calc_label}")
+                    md_lines.append(">")
+                    md_lines.append("> 　")
+                elif qt == "操作与作图":
                     md_lines.append("> 画一画：")
                     md_lines.append(">")
                     md_lines.append("> 　")
@@ -449,19 +484,31 @@ def build_redo_from_records(
             md_lines.append("")
 
     md_text = "\n".join(md_lines).rstrip() + "\n"
+    if materialize_figs:
+        target_fig_dir = figures_dir or (base_dir / "figures")
+        try:
+            rel_prefix = target_fig_dir.resolve().relative_to(base_dir.resolve()).as_posix()
+        except ValueError:
+            rel_prefix = "figures"
+        md_text, _ = directives.materialize_figures(
+            md_text,
+            target_fig_dir,
+            rel_prefix=rel_prefix,
+        )
     checklist_md = _render_parent_checklist(title, doubts, skipped, duplicates)
     val_res = validate_redo_md.validate_redo_markdown(
         md_text,
         base_dir=base_dir,
         crops_dir=crops_dir,
     )
-    ok = val_res["ok"] and (not strict or not val_res["warnings"])
+    all_warnings = build_warnings + list(val_res["warnings"])
+    ok = val_res["ok"] and (not strict or not all_warnings)
     return {
         "ok": ok,
         "md": md_text,
         "checklist_md": checklist_md,
         "errors": list(val_res["errors"]),
-        "warnings": list(val_res["warnings"]),
+        "warnings": all_warnings,
         "stats": {
             "confirmed": len(deduped),
             "doubts": len(doubts),
@@ -479,6 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--parent-checklist", type=Path, default=None, help="可选：输出家长核对清单 Markdown 路径")
     ap.add_argument("--exclude-type", default=None, help="可选：排除题型（逗号分隔，如 口算,算一算）")
     ap.add_argument("--crops-dir", type=Path, default=None, help="可选：检查该目录下未被引用的孤立配图")
+    ap.add_argument("--materialize-figs", action="store_true", help="将 {{fig_*}} 指令导出为 figures/*.svg 并替换为标准图片引用")
     ap.add_argument("--strict", action="store_true", help="将 warning 也视为失败")
     args = ap.parse_args(argv)
 
@@ -504,6 +552,7 @@ def main(argv: list[str] | None = None) -> int:
         exclude_types=_parse_type_list(args.exclude_type),
         crops_dir=args.crops_dir.resolve() if args.crops_dir else None,
         strict=args.strict,
+        materialize_figs=args.materialize_figs,
     )
 
     if not result["ok"]:

@@ -39,6 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render_pdf  # noqa: E402
+import validate_redo_md  # noqa: E402
 from profile import exam_home, find_child, load_store  # noqa: E402
 
 REVIEW_INTERVALS = (3, 7, 14, 30)
@@ -738,12 +739,23 @@ def _append_redo_item(
         lines.append("")
         lines.append(f"![原题配图]({m['image']})")
     has_layout = any(tok in stem_str for tok in _ANSWER_LAYOUT_DIRECTIVES)
-    needs_workspace = workspace_mm > 0 and not has_layout and (
-        group_by == "none" or qtype_canonical not in _INLINE_ANSWER_QTYPES
+    has_box = any(validate_redo_md._ANSWER_BOX_RE.match(ln.strip()) for ln in stem_lines)
+    calc_ws = validate_redo_md.needs_calc_workspace(stem_str, qtype_canonical)
+    needs_workspace = workspace_mm > 0 and not has_layout and not has_box and (
+        calc_ws or group_by == "none" or qtype_canonical not in _INLINE_ANSWER_QTYPES
     )
     if needs_workspace:
         lines.append("")
-        if pure_md:
+        if calc_ws:
+            calc_label = validate_redo_md.calc_workspace_label(stem_str)
+            if pure_md:
+                lines.append(f"> {calc_label}")
+                lines.append(">")
+                lines.append("> 　")
+            else:
+                calc_h = max(workspace_mm, render_pdf._calc_box_min_height_mm(stem_str, calc_label))
+                lines.append(f'{{{{workspace h={calc_h} label="{calc_label}"}}}}')
+        elif pure_md:
             if qtype_canonical == "操作与作图":
                 lines.append("> 画一画：")
                 lines.append(">")

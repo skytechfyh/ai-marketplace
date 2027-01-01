@@ -112,14 +112,29 @@ _HR_LINE_RE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 _IMG_MD_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 _VISUAL_REF_RE = re.compile(
     r"如图|下图|右图|图中|左图|看图|下面这些|下面的图(?!形)|观察下面的|在右面的|"
+    r"右边的竖式|下面的竖式|左边的竖式|上面的竖式|右边的算式|下面的算式|"
     r"按下面的顺序|下面的顺序|如下的?顺序|如下表|下列图形|右面这幅|左面这幅|"
     r"上面(?:的物品|这些图)|下面两条信息|表格如下|填入下表|填在下表|下表|"
     r"先圈一圈|圈一圈|数塔|[（(][\s\u3000]*[）)]\s*号(?:板|气球|图形|卡片|图)|"
     r"算盘上表示的数|(?:下面|右面|左面)的?(?:算盘|计数器|数轴)|数轴上跳格|线路图|统计表"
 )
+_CALC_VISUAL_REF_RE = re.compile(
+    r"竖式(?:里|中)的\s*[“\"「][^”\"」]{1,12}[”\"」]"
+    r"|竖式(?:里|中)(?:箭头|方框|框出|圈出|涂色|阴影)"
+    r"|(?:箭头所指|方框(?:里|中)的|圈出的|涂色部分|阴影部分)"
+)
 _LEAD_SUBQ_PREFIX_RE = re.compile(r"^\s*[（(]\s*\d+\s*[）)]\s*")
 _LEAD_ELLIPSIS_RE = re.compile(r"^(?:……|\.{3,})")
-_DANGLING_ANAPHORA_RE = re.compile(r"^(?:又来了|还可以怎样|照样子[，,]?\s*写|他们一共|上面的?这些|接着再)")
+_DANGLING_ANAPHORA_RE = re.compile(
+    r"^(?:又来了|还可以怎样|照样子[，,]?\s*写|他们一共|上面的?这些|接着再|"
+    r"运用你的发现|根据你的发现|利用上面的规律|根据上题)"
+)
+_UNRESOLVED_BACKREF_RE = re.compile(
+    r"运用你的发现|根据你的发现|利用上面的规律|根据上题|结合上面的|根据上面(?:的)?(?:发现|规律|结论|结果)"
+)
+_OPEN_WRITE_EQ_RE = re.compile(r"写出(?:两|三|四|几|\d+)道[^。！？\n]{0,24}算式")
+_ANY_BLANK_RE = re.compile(r"[（(][\s\u3000]*[）)]|＿{3,}|□")
+_SVG_COLOR_ATTR_RE = re.compile(r"""(?:fill|stroke)\s*=\s*['"](#[0-9a-fA-F]{3,6})['"]""")
 _FILL_INDEX_REQ_RE = re.compile(r"[（(]\s*填序号\s*[）)]")
 _OPTION_MARKER_RE = re.compile(r"[①②③④⑤⑥]|(?:^|[\s　])[A-D][.、．]")
 _MATH_OP_OR_EQ_RE = re.compile(r"[+＋\-－×÷=＝]")
@@ -152,11 +167,36 @@ _VISUAL_REQUIRED_SECTION_RE = re.compile(r"看图列式|看图写算式|看图�
 
 _WORKSPACE_SECTION_RE = re.compile(r"解决问题|应用题|解答题|拓展提优|操作|画图|按要求")
 _ANSWER_BOX_RE = re.compile(
-    r"^>\s*(?:\*\*)?(?:解|列式|解答|列式解答|画一画|作答区|写一写)[：:]"
+    r"^>\s*(?:\*\*)?(?:竖式计算|用竖式计算|列竖式计算|竖式|脱式计算|递等式计算|脱式|验算|计算过程|计算|列式解答|列式|解答|解|画一画|作答区|写一写)[：:]"
 )
 _ANSWER_TAIL_RE = re.compile(r"^>\s*(?:\*\*)?答[：:]")
 _FULLWIDTH_WRITE_LINE_RE = re.compile(r"＿{6,}")
 _INLINE_LAYOUT_RE = re.compile(r"\{\{(?:tianzige|pinyin_tianzige|fourline)\b")
+
+_CALC_SKIP_SECTION_RE = re.compile(r"选择|判断")
+_CALC_CONCEPTUAL_RE = re.compile(
+    r"(?:在\s*)?(?:用|列)?(?:竖式|脱式|递等式|笔算)计算?[^。！？\n]{0,24}时[，,]"
+)
+_CALC_WORKSPACE_STEM_RE = re.compile(
+    r"(?:(?:用|列)?竖式计算|(?:用)?(?:脱式|递等式)计算|列竖式(?:算一算|并验算)?|笔算(?:下面|下列|各题|[：:。，,]|$)|(?:计算)?并验算|带[★☆\*※△]的(?:要)?验算)"
+)
+
+
+def needs_calc_workspace(stem_text: str, section_title: str = "") -> bool:
+    """判断题目是否需要竖式/脱式/验算手写作答区（排除选择/判断与概念叙述题）。"""
+    if section_title and _CALC_SKIP_SECTION_RE.search(section_title):
+        return False
+    if not stem_text:
+        return False
+    cleaned = _CALC_CONCEPTUAL_RE.sub("", stem_text)
+    return bool(_CALC_WORKSPACE_STEM_RE.search(cleaned))
+
+
+def calc_workspace_label(stem_text: str) -> str:
+    """返回计算类答题框默认标签。"""
+    if re.search(r"脱式|递等式", stem_text or "") and "竖式" not in (stem_text or ""):
+        return "脱式计算："
+    return "竖式计算："
 
 _CN_DIGIT = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
@@ -303,10 +343,17 @@ def check_item_stem(
         if m_sub:
             errs.append(f"禁止用文字描述代替配图「{m_sub.group(0)}」（请配图或重绘）：{stem_text[:40]}")
 
-    # 7) 视觉指代词缺图
+    # 7) 视觉指代词与算理竖式局部指代缺图（防删去“右边的”绕过校验）
     m_vis = _VISUAL_REF_RE.search(stem_text)
     if m_vis and not has_visual:
         errs.append(f"含视觉指代词「{m_vis.group(0)}」，但缺少配图、Markdown 表格或 {{{{fig_...}}}} 指令")
+    elif not has_visual:
+        m_cvis = _CALC_VISUAL_REF_RE.search(stem_text)
+        if m_cvis:
+            errs.append(
+                f"含算理/图解局部指代「{m_cvis.group(0)}」，但缺少配图或 {{{{fig_vertical}}}} / figures/*.svg"
+                "（严禁删去「右边的」并丢弃竖式图）"
+            )
 
     # 7b) 看图列式大题强制有图
     if section_title and _VISUAL_REQUIRED_SECTION_RE.search(section_title) and not has_visual:
@@ -352,6 +399,11 @@ def check_item_stem(
             errs.append("题干开头被省略号截断，缺少前置条件（请回溯原题补全上下文）")
         if _DANGLING_ANAPHORA_RE.match(body_after_subq):
             errs.append(f"题干以断头承接语开头、缺少前置上下文（请主动补全公共题干或与上一问合并）：{stem_text[:40]}")
+        elif not _SUBQ_1_RE.search(stem_text) and _UNRESOLVED_BACKREF_RE.search(stem_text):
+            errs.append(
+                f"含未解析的前置引用「{_UNRESOLVED_BACKREF_RE.search(stem_text).group(0)}」但缺少上下文"
+                "（请补全前置发现/上题，或移至家长核对清单）"
+            )
         if _FILL_INDEX_REQ_RE.search(stem_text) and not _OPTION_MARKER_RE.search(stem_text):
             errs.append("要求「填序号」但题干未列出序号选项且无配图/表格（请补全选项上下文或配图）")
         if re.search(r"先计算[，,]?\s*再按规律写算式|填出用不同乘法口诀计算的算式", stem_text) and not _MATH_OP_OR_EQ_RE.search(stem_text):
@@ -377,8 +429,44 @@ def check_item_stem(
     return errs
 
 
-def check_item_warnings(stem_lines: list[str]) -> list[str]:
-    """校验单道小题是否存在孤立子问或多余子编号，返回警告列表。"""
+def _check_svg_file(cand: Path, raw_target: str, lineno: int) -> tuple[list[str], list[str]]:
+    """对本地 .svg 配图执行静态体检：缺 viewBox 报 ERROR，含彩色报 WARN。"""
+    errs: list[str] = []
+    warns: list[str] = []
+    try:
+        svg_text = cand.read_text(encoding="utf-8")
+    except OSError:
+        return errs, warns
+    lower_svg = svg_text.lower()
+    if "<svg" not in lower_svg or "viewbox" not in lower_svg:
+        errs.append(f"L{lineno}: SVG 配图缺少 <svg> 标签或 viewBox 属性：{raw_target}")
+        return errs, warns
+    color_hits: list[str] = []
+    for hx in _SVG_COLOR_ATTR_RE.findall(svg_text):
+        h = hx[1:]
+        if len(h) == 3:
+            r, g, b = int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16)
+        elif len(h) == 6:
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        else:
+            continue
+        if max(r, g, b) - min(r, g, b) > 28 and hx.lower() not in color_hits:
+            color_hits.append(hx.lower())
+    if color_hits:
+        sample = ", ".join(color_hits[:4])
+        warns.append(
+            f"L{lineno}: SVG 配图含彩色（{sample}）：{raw_target}（建议改用纯黑白线稿，或对具象实物改走 L2/L3 原图裁剪）"
+        )
+    return errs, warns
+
+
+def check_item_warnings(
+    stem_lines: list[str],
+    section_title: str = "",
+    *,
+    has_answer_box: bool = False,
+) -> list[str]:
+    """校验单道小题是否存在孤立子问、多余子编号或开放写算式无留白，返回警告列表。"""
     warns: list[str] = []
     stem_text = "\n".join(ln.strip() for ln in stem_lines).strip()
     if _SUBQ_GE2_RE.search(stem_text) and not _SUBQ_1_RE.search(stem_text):
@@ -389,6 +477,13 @@ def check_item_warnings(stem_lines: list[str]) -> list[str]:
         warns.append(
             "单问题干保留了多余的原卷子编号 (1)（仅有一问请去掉 (1)，若原题另有子问请核对是否漏摘）"
         )
+    if (
+        _OPEN_WRITE_EQ_RE.search(stem_text)
+        and not has_answer_box
+        and not _ANY_BLANK_RE.search(stem_text)
+        and not _INLINE_LAYOUT_RE.search(stem_text)
+    ):
+        warns.append("开放写算式题缺少作答留白（请补充括号/横线或引用答题块）")
     return warns
 
 
@@ -467,6 +562,10 @@ def validate_redo_markdown(
             if not ok_file:
                 images_missing += 1
                 errors.append(f"L{lineno}: 引用图片不存在或为空：{raw_target}")
+            elif cand.suffix.lower() == ".svg":
+                svg_errs, svg_warns = _check_svg_file(cand, raw_target, lineno)
+                errors.extend(svg_errs)
+                warnings.extend(svg_warns)
 
         # 4) 章节与小题解析
         m_h2 = _H2_RE.match(line)
@@ -550,7 +649,11 @@ def validate_redo_markdown(
             for e in item_errs:
                 errors.append(f"L{it['lineno']}: 小题「{it['heading'][:24]}」{e}")
 
-            for w in check_item_warnings(stem_lines):
+            item_needs_calc_ws = needs_calc_workspace(stem_text, sec_title)
+            has_box = any(_ANSWER_BOX_RE.match(ln.strip()) for ln in body_lines)
+            has_layout = bool(_INLINE_LAYOUT_RE.search(body_text))
+
+            for w in check_item_warnings(stem_lines, section_title=sec_title, has_answer_box=(has_box or has_layout)):
                 warnings.append(f"L{it['lineno']}: 小题「{it['heading'][:24]}」{w}")
 
             # 重复题干检测（WARN）
@@ -563,12 +666,16 @@ def validate_redo_markdown(
                 else:
                     seen_stems[norm] = f"L{it['lineno']} {it['heading'][:16]}"
 
-            # 应用题/拓展提优/操作题留白检查
-            if needs_workspace:
-                has_box = any(_ANSWER_BOX_RE.match(ln.strip()) for ln in body_lines)
+            # 应用题/拓展提优/操作题与竖式/脱式/验算题留白检查
+            if item_needs_calc_ws:
+                if not (has_box or has_layout):
+                    errors.append(
+                        f"L{it['lineno']}: 小题「{it['heading'][:24]}」需要竖式/脱式计算留白"
+                        "（请使用 > 竖式： / > 竖式计算： / > 脱式计算： 引用块）"
+                    )
+            elif needs_workspace:
                 non_bq_text = "\n".join(ln for ln in body_lines if not ln.strip().startswith(">"))
                 has_line = bool(_FULLWIDTH_WRITE_LINE_RE.search(non_bq_text))
-                has_layout = bool(_INLINE_LAYOUT_RE.search(body_text))
                 if not (has_box or has_line or has_layout):
                     errors.append(
                         f"L{it['lineno']}: 大题「{sec_title}」下小题「{it['heading'][:24]}」缺少答题留白"

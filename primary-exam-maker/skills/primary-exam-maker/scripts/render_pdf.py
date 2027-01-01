@@ -10,8 +10,10 @@ import argparse
 import base64
 import html
 import importlib.util
+import math
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -58,39 +60,94 @@ _MIME_TYPES = {
     ".gif": "image/gif",
     ".svg": "image/svg+xml",
 }
-_IMG_SRC_RE = re.compile(r'(<img\b[^>]*\bsrc=)(["\'])([^"\']+)\2', re.IGNORECASE)
+_IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_IMG_SRC_RE = re.compile(r'(\bsrc=)(["\'])([^"\']+)\2', re.IGNORECASE)
+_SVG_VIEWBOX_RE = re.compile(
+    r"""\bviewBox\s*=\s*["']\s*[-+]?\d*\.?\d+[\s,]+[-+]?\d*\.?\d+[\s,]+(\d*\.?\d+)[\s,]+(\d*\.?\d+)\s*["']""",
+    re.IGNORECASE,
+)
+_AUTO_STRIP_RATIO = 3.2
 _MAX_INLINE_IMG_BYTES = 8 * 1024 * 1024
 
 
+def _read_image_dimensions(path: Path) -> tuple[int, int] | None:
+    """读取本地图片像素/视口宽高（PNG/SVG 零依赖，其它格式按需使用 Pillow）。"""
+    ext = path.suffix.lower()
+    try:
+        if ext == ".png":
+            with path.open("rb") as f:
+                header = f.read(24)
+            if len(header) >= 24 and header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR":
+                w, h = struct.unpack(">II", header[16:24])
+                if w > 0 and h > 0:
+                    return (w, h)
+            return None
+        if ext == ".svg":
+            head = path.read_text(encoding="utf-8", errors="ignore")[:2048]
+            m = _SVG_VIEWBOX_RE.search(head)
+            if m:
+                w, h = float(m.group(1)), float(m.group(2))
+                if w > 0 and h > 0:
+                    return (max(1, int(round(w))), max(1, int(round(h))))
+            return None
+        if ext in {".jpg", ".jpeg", ".webp", ".gif"}:
+            try:
+                from PIL import Image, ImageOps
+
+                with Image.open(path) as img:
+                    img = ImageOps.exif_transpose(img)
+                    w, h = img.size
+                    if w > 0 and h > 0:
+                        return (w, h)
+            except ImportError:
+                return None
+    except OSError:
+        return None
+    return None
+
+
 def _inline_local_images(html_text: str, base_dir: Path | None, *, strict: bool = False) -> str:
-    """将本地图片 src 转为 base64 data URI（>8MB 时转为 file://），避免临时 HTML 目录加载失败。"""
+    """将本地图片 src 转为 base64 data URI（>8MB 时转为 file://），并标记宽矮条形图以便限幅。"""
     missing: list[str] = []
 
-    def _replace(m: re.Match) -> str:
-        prefix, quote, raw_src = m.group(1), m.group(2), m.group(3)
-        src_unesc = html.unescape(raw_src).strip()
-        lower = src_unesc.lower()
-        if lower.startswith(("http://", "https://", "data:", "file://")):
-            return m.group(0)
-        decoded = unquote(src_unesc)
-        candidate = Path(decoded)
-        if not candidate.is_absolute():
-            candidate = (base_dir / candidate) if base_dir is not None else candidate
-        try:
-            resolved = candidate.resolve()
-        except OSError:
-            missing.append(raw_src)
-            return m.group(0)
-        if not resolved.is_file() or resolved.stat().st_size == 0:
-            missing.append(raw_src)
-            return m.group(0)
-        if resolved.stat().st_size <= _MAX_INLINE_IMG_BYTES:
-            mime = _MIME_TYPES.get(resolved.suffix.lower(), "application/octet-stream")
-            b64 = base64.b64encode(resolved.read_bytes()).decode("ascii")
-            return f"{prefix}{quote}data:{mime};base64,{b64}{quote}"
-        return f"{prefix}{quote}{resolved.as_uri()}{quote}"
+    def _replace_tag(tm: re.Match) -> str:
+        tag = tm.group(0)
+        is_strip = False
 
-    out = _IMG_SRC_RE.sub(_replace, html_text)
+        def _replace_src(m: re.Match) -> str:
+            nonlocal is_strip
+            prefix, quote, raw_src = m.group(1), m.group(2), m.group(3)
+            src_unesc = html.unescape(raw_src).strip()
+            lower = src_unesc.lower()
+            if lower.startswith(("http://", "https://", "data:", "file://")):
+                return m.group(0)
+            decoded = unquote(src_unesc)
+            candidate = Path(decoded)
+            if not candidate.is_absolute():
+                candidate = (base_dir / candidate) if base_dir is not None else candidate
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                missing.append(raw_src)
+                return m.group(0)
+            if not resolved.is_file() or resolved.stat().st_size == 0:
+                missing.append(raw_src)
+                return m.group(0)
+            dims = _read_image_dimensions(resolved)
+            if dims is not None and dims[1] > 0 and (dims[0] / dims[1]) >= _AUTO_STRIP_RATIO:
+                is_strip = True
+            if resolved.stat().st_size <= _MAX_INLINE_IMG_BYTES:
+                mime = _MIME_TYPES.get(resolved.suffix.lower(), "application/octet-stream")
+                b64 = base64.b64encode(resolved.read_bytes()).decode("ascii")
+                return f"{prefix}{quote}data:{mime};base64,{b64}{quote}"
+            return f"{prefix}{quote}{resolved.as_uri()}{quote}"
+
+        new_tag = _IMG_SRC_RE.sub(_replace_src, tag, count=1)
+        if is_strip and 'data-auto-strip=' not in new_tag:
+            new_tag = re.sub(r"(\s*/?)>$", r' data-auto-strip="1"\1>', new_tag)
+        return new_tag
+
+    out = _IMG_TAG_RE.sub(_replace_tag, html_text)
     if missing:
         msg = f"发现缺失或为空的本地配图：{', '.join(missing)}"
         if strict:
@@ -158,7 +215,17 @@ def _enhance_pure_md_blanks(html_text: str) -> str:
 
 _BLOCKQUOTE_RE = re.compile(r"<blockquote>(.*?)</blockquote>", re.IGNORECASE | re.DOTALL)
 _FIRST_P_RE = re.compile(r"^\s*<p\b[^>]*>(.*?)</p>", re.IGNORECASE | re.DOTALL)
-_ANSWER_BOX_PREFIX_RE = re.compile(r"^(?:解|列式|解答|列式解答|画一画|作答区|写一写)[：:]")
+_ANSWER_BOX_PREFIX_RE = re.compile(
+    r"^(?:竖式计算|用竖式计算|列竖式计算|竖式|脱式计算|递等式计算|脱式|验算|计算过程|计算|列式解答|列式|解答|解|画一画|作答区|写一写)[：:]"
+)
+_CALC_BOX_PREFIX_RE = re.compile(
+    r"^(?:竖式计算|用竖式计算|列竖式计算|竖式|脱式计算|递等式计算|脱式|验算|计算过程|计算)[：:]"
+)
+_CALC_EXPR_RE = re.compile(
+    r"(?:[（(]\s*)?\d+(?:\.\d+)?(?:\s*[）)]?\s*[+＋\-－×÷]\s*[（(]?\s*\d+(?:\.\d+)?)+(?:\s*[）)])?"
+)
+_CALC_BOUNDARY_RE = re.compile(r"<(?:h[1-6]\b|blockquote\b)|</blockquote>", re.IGNORECASE)
+_CALC_VERIFY_MARKER_RE = re.compile(r"带([★☆\*※△])的(?:要)?验算")
 _EMPTY_P_RE = re.compile(r"<p\b[^>]*>(?:\s|\u3000|&nbsp;|<br\s*/?>)*</p>", re.IGNORECASE)
 _CODE_SVG_PROTECTED_RE = re.compile(
     r"(<(?:svg|code|pre|style|script)\b[^>]*>.*?</(?:svg|code|pre|style|script)>)",
@@ -166,23 +233,50 @@ _CODE_SVG_PROTECTED_RE = re.compile(
 )
 
 
-def _enhance_answer_boxes(html_text: str) -> str:
-    """将纯 Markdown 标准答题引用块（> 解： / > 画一画： 等）自动美化为 .answer-box。"""
-    def _replace_bq(m: re.Match) -> str:
-        inner = m.group(1)
-        first_p = _FIRST_P_RE.match(inner)
-        if not first_p:
-            return m.group(0)
-        lead_text = re.sub(r"</?(?:strong|b)\b[^>]*>", "", first_p.group(1), flags=re.IGNORECASE)
-        lead_text = html.unescape(re.sub(r"<[^>]+>", "", lead_text)).strip()
-        if not _ANSWER_BOX_PREFIX_RE.match(lead_text):
-            return m.group(0)
-        cleaned = _EMPTY_P_RE.sub("", inner)
-        return f'<blockquote class="answer-box">{cleaned}</blockquote>'
+def _calc_box_min_height_mm(prev_text: str, lead_text: str) -> int:
+    expr_count = len(_CALC_EXPR_RE.findall(prev_text))
+    combined = f"{prev_text}\n{lead_text}"
+    if "验算" in combined:
+        m_mark = _CALC_VERIFY_MARKER_RE.search(combined)
+        sym_count = prev_text.count(m_mark.group(1)) if m_mark else 0
+        if m_mark and sym_count > 1:
+            slots = expr_count + max(1, sym_count - 1)
+        else:
+            slots = max(2, expr_count * 2)
+    else:
+        slots = expr_count
+    if slots <= 0:
+        return 50
+    rows = max(1, math.ceil(slots / 2))
+    return min(145, max(45, 10 + rows * 34))
 
+
+def _enhance_answer_boxes(html_text: str) -> str:
+    """将纯 Markdown 标准答题引用块（> 解： / > 竖式： / > 画一画： 等）自动美化为 .answer-box。"""
     chunks = _CODE_SVG_PROTECTED_RE.split(html_text)
     for i in range(0, len(chunks), 2):
-        chunks[i] = _BLOCKQUOTE_RE.sub(_replace_bq, chunks[i])
+        chunk = chunks[i]
+
+        def _replace_bq(m: re.Match, _chunk: str = chunk) -> str:
+            inner = m.group(1)
+            first_p = _FIRST_P_RE.match(inner)
+            if not first_p:
+                return m.group(0)
+            lead_text = re.sub(r"</?(?:strong|b)\b[^>]*>", "", first_p.group(1), flags=re.IGNORECASE)
+            lead_text = html.unescape(re.sub(r"<[^>]+>", "", lead_text)).strip()
+            if not _ANSWER_BOX_PREFIX_RE.match(lead_text):
+                return m.group(0)
+            cleaned = _EMPTY_P_RE.sub("", inner)
+            if _CALC_BOX_PREFIX_RE.match(lead_text):
+                prefix = _chunk[:m.start()]
+                boundaries = list(_CALC_BOUNDARY_RE.finditer(prefix))
+                seg_html = prefix[boundaries[-1].end():] if boundaries else prefix
+                prev_text = html.unescape(re.sub(r"<[^>]+>", " ", seg_html))
+                min_h = _calc_box_min_height_mm(prev_text, lead_text)
+                return f'<blockquote class="answer-box calc-box" style="min-height:{min_h}mm">{cleaned}</blockquote>'
+            return f'<blockquote class="answer-box">{cleaned}</blockquote>'
+
+        chunks[i] = _BLOCKQUOTE_RE.sub(_replace_bq, chunk)
     return "".join(chunks)
 
 
@@ -214,7 +308,7 @@ def _add_html_class(open_tag: str, cls: str) -> str:
             return open_tag
         classes.append(cls)
         return open_tag[:m.start()] + f"{m.group(1)}{m.group(2)}{' '.join(classes)}{m.group(2)}" + open_tag[m.end():]
-    return re.sub(r"\s*>$", f' class="{cls}">', open_tag)
+    return re.sub(r"(\s*/?)>$", f' class="{cls}"\\1>', open_tag)
 
 
 def _is_fill_cell(inner_html: str) -> bool:
@@ -422,6 +516,107 @@ def _preserve_option_line_breaks(html_text: str) -> str:
     return "".join(chunks)
 
 
+_IMG_TITLE_RE = re.compile(r"""\s*\btitle\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL)
+_IMG_STYLE_RE = re.compile(r"""(\bstyle\s*=\s*)(["'])(.*?)\2""", re.IGNORECASE | re.DOTALL)
+_IMG_AUTO_STRIP_ATTR_RE = re.compile(r"""\s*\bdata-auto-strip\s*=\s*["']1["']""", re.IGNORECASE)
+_IMG_HINT_CLASSES = {
+    "aside": "img-aside",
+    "bubble": "img-bubble",
+    "callout": "img-bubble",
+    "sm": "img-sm",
+    "md": "img-md",
+    "lg": "img-lg",
+    "left": "img-left",
+    "center": "img-center",
+    "right": "img-right",
+    "noborder": "img-noborder",
+    "border": "img-border",
+}
+_IMG_EXPLICIT_SIZE_TOKENS = {"aside", "bubble", "callout", "sm", "md", "lg"}
+_IMG_DIM_HINT_RE = re.compile(r"^([wh])=(\d+(?:\.\d+)?)(mm|cm|%|px)$", re.IGNORECASE)
+_ASIDE_QINLINE_RE = re.compile(
+    r'(<div class="q-inline"><span class="q-no">[^<]*</span><div class="q-body"><p>(?:(?!</p>)[\s\S])*?</p></div></div>)'
+    r'\s*<p(?:\s[^>]*)?>\s*(<img\b[^>]*\bimg-aside\b[^>]*>)\s*</p>',
+    re.IGNORECASE,
+)
+_ASIDE_PLAIN_P_RE = re.compile(
+    r'(<p(?:\s[^>]*)?>(?:(?!</p>)[\s\S])*?</p>)'
+    r'\s*<p(?:\s[^>]*)?>\s*(<img\b[^>]*\bimg-aside\b[^>]*>)\s*</p>',
+    re.IGNORECASE,
+)
+
+
+def _merge_inline_style(tag: str, decls: list[str]) -> str:
+    if not decls:
+        return tag
+    joined = ";".join(decls)
+    m = _IMG_STYLE_RE.search(tag)
+    if m:
+        existing = m.group(3).strip().rstrip(";")
+        merged = f"{existing};{joined}" if existing else joined
+        return tag[:m.start()] + f"{m.group(1)}{m.group(2)}{merged}{m.group(2)}" + tag[m.end():]
+    return re.sub(r"(\s*/?)>$", f' style="{joined}"\\1>', tag)
+
+
+def _enhance_image_layout(html_text: str) -> str:
+    """解析 Markdown 图片 title 排版提示（aside/bubble/sm/md/lg/w=mm/h=mm/对齐/边框）并限幅宽矮条图。"""
+    def _transform_img(m: re.Match) -> str:
+        tag = m.group(0)
+        auto_strip = bool(_IMG_AUTO_STRIP_ATTR_RE.search(tag))
+        tag = _IMG_AUTO_STRIP_ATTR_RE.sub("", tag)
+        has_explicit_size = False
+        tm = _IMG_TITLE_RE.search(tag)
+        if tm:
+            raw_title = html.unescape(tm.group(2)).strip()
+            tokens = raw_title.split()
+            classes: list[str] = []
+            styles: list[str] = []
+            all_valid = bool(tokens)
+            for tok in tokens:
+                low = tok.lower()
+                if low in _IMG_HINT_CLASSES:
+                    classes.append(_IMG_HINT_CLASSES[low])
+                    if low in _IMG_EXPLICIT_SIZE_TOKENS:
+                        has_explicit_size = True
+                    continue
+                dm = _IMG_DIM_HINT_RE.match(low)
+                if dm and float(dm.group(2)) > 0:
+                    prop = "max-width" if dm.group(1) == "w" else "max-height"
+                    styles.append(f"{prop}:{dm.group(2)}{dm.group(3)}")
+                    has_explicit_size = True
+                    continue
+                all_valid = False
+                break
+            if all_valid:
+                tag = tag[:tm.start()] + tag[tm.end():]
+                for cls in classes:
+                    tag = _add_html_class(tag, cls)
+                tag = _merge_inline_style(tag, styles)
+        if auto_strip and not has_explicit_size:
+            tag = _add_html_class(tag, "img-strip")
+        return tag
+
+    def _pair_plain_p(m: re.Match) -> str:
+        p_html, img_html = m.group(1), m.group(2)
+        if _VISUAL_INLINE_RE.search(p_html):
+            return m.group(0)
+        return (
+            f'<div class="q-aside"><div class="q-aside-main">{p_html}</div>'
+            f'<div class="q-aside-media">{img_html}</div></div>'
+        )
+
+    chunks = _CODE_SVG_PROTECTED_RE.split(html_text)
+    for i in range(0, len(chunks), 2):
+        c = _IMG_TAG_RE.sub(_transform_img, chunks[i])
+        c = _ASIDE_QINLINE_RE.sub(
+            r'<div class="q-aside"><div class="q-aside-main">\1</div><div class="q-aside-media">\2</div></div>',
+            c,
+        )
+        c = _ASIDE_PLAIN_P_RE.sub(_pair_plain_p, c)
+        chunks[i] = c
+    return "".join(chunks)
+
+
 def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: bool = False) -> str:
     try:
         import markdown
@@ -440,6 +635,7 @@ def build_html(md_text: str, *, base_dir: Path | None = None, strict_images: boo
     body = _enhance_fill_tables(body)
     body = _enhance_question_leads(body)
     body = _inline_question_numbers(body)
+    body = _enhance_image_layout(body)
     css = CSS.read_text(encoding="utf-8")
     css = css.replace("__CROSS__", directives.CROSS_URI).replace("__PYLINES__", directives.PINYIN_URI)
     return f"<!doctype html><html lang='zh'><head><meta charset='utf-8'><style>{css}</style></head><body>{body}</body></html>"

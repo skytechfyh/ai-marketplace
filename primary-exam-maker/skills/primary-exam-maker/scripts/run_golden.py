@@ -2460,6 +2460,305 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         c23_detail = str(exc)
     rep.add("重做单同行题号/强门禁/build_redo_md 合并校验", PASS if ok_23 else FAIL, c23_detail)
 
+    # 24) 竖式/脱式计算留白框识别、动态高度与门禁校验
+    ok_24 = False
+    c24_detail = ""
+    try:
+        import build_redo_md as _br24  # noqa: E402
+        import render_pdf as _rp24  # noqa: E402
+        import validate_redo_md as _vr24  # noqa: E402
+
+        # 24a) render_pdf 动态计算框高度
+        md_h = "\n\n".join([
+            "## 一、计算题（共 3 题）",
+            "### 1.\n\n先估计积是几位数，再用竖式计算。\n\n64×3（　）位数　9×420（　）位数\n\n452×6（　）位数　603×8（　）位数\n\n> 竖式：\n>\n> 　",
+            "### 2.\n\n脱式计算。\n\n12+3×4　　50-6×7\n\n> 脱式计算：\n>\n> 　",
+            "### 3.\n\n用竖式计算并验算。\n\n325+189　　604-278\n\n> 竖式计算：\n>\n> 　",
+        ])
+        h_24 = _rp24.build_html(md_h, base_dir=tmp)
+        calc_box_cnt = h_24.count('class="answer-box calc-box"')
+        ok_heights = (
+            calc_box_cnt == 3
+            and h_24.count('min-height:78mm') == 2
+            and h_24.count('min-height:45mm') == 1
+        )
+
+        # 24b) validate_redo_md 门禁与概念题防误杀
+        r_no_box = _vr24.validate_redo_markdown(
+            "## 一、计算题（共 1 题）\n\n### 1.\n\n用竖式计算。\n\n64×3　　9×420\n",
+            base_dir=tmp,
+        )
+        r_with_box = _vr24.validate_redo_markdown(
+            "## 一、计算题（共 1 题）\n\n### 1.\n\n用竖式计算。\n\n64×3　　9×420\n\n> 竖式：\n>\n> 　\n",
+            base_dir=tmp,
+        )
+        r_vert_novis = _vr24.validate_redo_markdown(
+            "## 一、填空题（共 1 题）\n\n### 1.\n\n丽丽列出了 43×3 的竖式，竖式中的“12”表示买（　）块橡皮要（　）元。\n",
+            base_dir=tmp,
+        )
+        r_concepts = _vr24.validate_redo_markdown(
+            "\n\n".join([
+                "## 一、填空题（共 4 题）",
+                "### 1.\n\n在□里填合适的数字，把下面的除法竖式补充完整。\n\n| 4 | 2 | 4 |\n|---|---|---|\n| | □ | |",
+                "### 2.\n\n丽丽列出了下面的竖式，竖式中的“12”表示买（　）块橡皮要（　）元。\n\n{{fig_vertical top=43 op=× bottom=3 result=129 box=12}}",
+                "### 3.\n\n用竖式计算 43×3 时，十位上的 4 乘 3 表示（　）。",
+                "### 4.\n\n一道除法算式可以用 2×9+3=21 进行验算，这道算式为（　）。",
+                "## 二、计算题（共 1 题）",
+                "### 1.\n\n直接写出得数。\n\n3×4=　　8÷2=",
+            ]),
+            base_dir=tmp,
+        )
+        ok_gate24 = (not r_no_box["ok"]) and r_with_box["ok"] and (not r_vert_novis["ok"]) and r_concepts["ok"]
+
+        # 24c) build_redo_md 自动补框 + 保留全角留白 + 折叠多余裸 > + 口算不加框
+        b24 = _br24.build_redo_from_records(
+            [
+                {"qtype": "计算题", "stem": "用竖式计算。\n64×3　　9×420"},
+                {"qtype": "计算题", "stem": "脱式计算。\n12+3×4　　50-6×7"},
+                {"qtype": "计算题", "stem": "列竖式计算下面各题。\n23×4\n\n> 竖式：\n>\n>\n>\n> 　\n>\n>"},
+                {"qtype": "口算", "stem": "直接写出得数。\n3×4=　　8÷2="},
+            ],
+            title="竖式留白测试",
+            base_dir=tmp,
+            strict=True,
+        )
+        b24_md = b24["md"]
+        ok_b24 = (
+            b24["ok"]
+            and b24_md.count("> 竖式计算：") == 1
+            and b24_md.count("> 脱式计算：") == 1
+            and b24_md.count("> 竖式：") == 1
+            and ">\n>\n>" not in b24_md
+            and "> 竖式：\n>\n> 　" in b24_md
+            and "直接写出得数。\n3×4=　　8÷2=" in b24_md
+            and "直接写出得数。\n3×4=　　8÷2=\n\n>" not in b24_md
+        )
+
+        # 24d) mistake_bank export --redo 计算题差异化留白
+        c_cp, _ = run([
+            sys.executable, str(SCRIPTS / "profile.py"), "add",
+            "--id", "calc_ws_test", "--nickname", "竖式宝", "--enrollment-year", "2024",
+        ], env=env)
+        c_a1, _ = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+            "--child", "竖式宝", "--subject", "math", "--qtype", "计算题",
+            "--stem", "用竖式计算：64×3　　9×420",
+        ], env=env)
+        c_a2, _ = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "add",
+            "--child", "竖式宝", "--subject", "math", "--qtype", "计算题",
+            "--stem", "直接写出得数：3×4=　　8÷2=",
+        ], env=env)
+        calc_md = tmp / "calc_redo.md"
+        c_ce, _ = run([
+            sys.executable, str(SCRIPTS / "mistake_bank.py"), "export",
+            "--child", "竖式宝", "--redo", "-o", str(calc_md), "--md-only",
+        ], env=env)
+        ok_mb24 = False
+        if c_cp == 0 and c_a1 == 0 and c_a2 == 0 and c_ce == 0 and calc_md.is_file():
+            ct = calc_md.read_text(encoding="utf-8")
+            vr_c = _vr24.validate_redo_markdown(ct, base_dir=tmp)
+            ok_mb24 = vr_c["ok"] and ct.count("> 竖式计算：") == 1
+
+        ok_24 = ok_heights and ok_gate24 and ok_b24 and ok_mb24
+        if not ok_24:
+            c24_detail = (
+                f"heights={ok_heights}(cnt={calc_box_cnt}) "
+                f"gate={ok_gate24}(no={r_no_box['ok']},yes={r_with_box['ok']},con={r_concepts['ok']}:{r_concepts['errors']}) "
+                f"b24={ok_b24}(ok={b24['ok']},err={b24['errors']}) mb24={ok_mb24}"
+            )
+    except Exception as exc:
+        c24_detail = str(exc)
+    rep.add("竖式/脱式计算留白框识别/动态高度/门禁校验", PASS if ok_24 else FAIL, c24_detail)
+
+    # 25) 防复发体系：fig_vertical / fig_bubble / materialize / 断头引用 / SVG体检 / 非首子问门禁
+    ok_25 = False
+    c25_detail = ""
+    try:
+        import directives as _dir25
+        import validate_redo_md as _vr25
+        import build_redo_md as _br25
+
+        # 25a) fig_vertical（单行 + 多行部分积 + box + arrow）与 fig_bubble 合法纯黑白 SVG
+        sv_1 = _dir25.render_fig_svg("fig_vertical", {"top": "43", "op": "×", "bottom": "3", "result": "129", "box": "12"})
+        sv_2 = _dir25.render_fig_svg(
+            "fig_vertical",
+            {"top": "24", "op": "×", "bottom": "13", "rows": "72,24 ,312", "box": "2:24", "arrow": "2:表示24个十"},
+        )
+        sb_1 = _dir25.render_fig_svg(
+            "fig_bubble",
+            {"speaker": "妈妈", "text": "中途在高速公路服务区休息了 1 小时。", "width": "72"},
+        )
+        ok_svg_gen = (
+            "<svg" in sv_1 and "viewBox=" in sv_1 and "1" in sv_1 and "#eeeeee" in sv_1
+            and "表示24个十" in sv_2 and "polygon" in sv_2
+            and "妈妈" in sb_1 and "中途在高速公路" in sb_1 and "1 小时。" in sb_1 and "viewBox=" in sb_1
+        )
+
+        # 25b) materialize_figures 只导出 fig_*，不碰 tianzige
+        mat_dir = tmp / "mat_figs"
+        src_md = (
+            "## 一、操作与作图（共 2 题）\n\n### 1.\n\n"
+            "{{fig_numline min=0 max=24 step=2}}\n\n"
+            "### 2.\n\n{{fig_vertical top=43 op=× bottom=3 result=129 box=12}}\n\n"
+            "{{tianzige n=4}}\n"
+        )
+        mat_md, mat_files = _dir25.materialize_figures(src_md, mat_dir, rel_prefix="figures", name_prefix="t25")
+        ok_mat = (
+            len(mat_files) == 2
+            and all(f.is_file() and f.stat().st_size > 0 for f in mat_files)
+            and "![](figures/t25_01_numline.svg)" in mat_md
+            and "![](figures/t25_02_vertical.svg)" in mat_md
+            and "{{tianzige n=4}}" in mat_md
+            and "{{fig_" not in mat_md
+        )
+
+        # 25c) 拦截断头承接语、开放写算式无留白、缺 viewBox SVG 与彩色 SVG
+        r_backref = _vr25.validate_redo_markdown(
+            "## 一、填空题（共 1 题）\n\n### 1.\n\n运用你的发现写出两道除数是 3 且没有余数的算式。\n",
+            base_dir=tmp,
+        )
+        r_open_eq = _vr25.validate_redo_markdown(
+            "## 一、填空题（共 1 题）\n\n### 1.\n\n写出两道除数是 3 且没有余数的除法算式。\n",
+            base_dir=tmp,
+        )
+        bad_svg = tmp / "bad_novb.svg"
+        bad_svg.write_text("<svg><rect width='10' height='10'/></svg>", encoding="utf-8")
+        color_svg = tmp / "color_fig.svg"
+        color_svg.write_text(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10' fill='#e8d9b8' stroke='#c33'/></svg>",
+            encoding="utf-8",
+        )
+        r_bad_svg = _vr25.validate_redo_markdown(
+            "## 一、填空题（共 1 题）\n\n### 1.\n\n看图填一填。（　）\n\n![](bad_novb.svg)\n",
+            base_dir=tmp,
+        )
+        r_color_svg = _vr25.validate_redo_markdown(
+            "## 一、填空题（共 1 题）\n\n### 1.\n\n看图填一填。（　）\n\n![](color_fig.svg)\n",
+            base_dir=tmp,
+        )
+        ok_vr25 = (
+            (not r_backref["ok"])
+            and r_open_eq["ok"] and any("开放写算式" in w for w in r_open_eq["warnings"])
+            and (not r_bad_svg["ok"]) and any("viewBox" in e for e in r_bad_svg["errors"])
+            and r_color_svg["ok"] and any("彩色" in w for w in r_color_svg["warnings"])
+        )
+
+        # 25d) build_redo_md 非首子问缺 context 预警（strict 拦截）+ --materialize-figs 导出
+        b25_dir = tmp / "b25"
+        b25_dir.mkdir(exist_ok=True)
+        b25_fail = _br25.build_redo_from_records(
+            [{"page": "p03", "orig_no": "4(2)", "qtype": "填空", "stem": "写出两道除数是 3 的除法算式：（　）、（　）。"}],
+            title="非首子问测试",
+            base_dir=b25_dir,
+            strict=True,
+        )
+        b25_ok = _br25.build_redo_from_records(
+            [
+                {
+                    "page": "p03", "orig_no": "4(2)", "qtype": "填空", "standalone": True,
+                    "stem": "丽丽列出了下面的竖式，竖式中的“12”表示买（　）块橡皮要（　）元。\n\n{{fig_vertical top=43 op=× bottom=3 result=129 box=12}}",
+                },
+            ],
+            title="物化导出测试",
+            base_dir=b25_dir,
+            strict=True,
+            materialize_figs=True,
+        )
+        ok_br25 = (
+            (not b25_fail["ok"]) and any("非首子问" in w for w in b25_fail["warnings"])
+            and b25_ok["ok"] and "{{fig_" not in b25_ok["md"] and "![](figures/fig_01_vertical.svg)" in b25_ok["md"]
+            and (b25_dir / "figures" / "fig_01_vertical.svg").is_file()
+        )
+
+        ok_25 = ok_svg_gen and ok_mat and ok_vr25 and ok_br25
+        if not ok_25:
+            c25_detail = (
+                f"svg_gen={ok_svg_gen} mat={ok_mat}(n={len(mat_files)}) "
+                f"vr25={ok_vr25}(br={r_backref['ok']},oe={r_open_eq['warnings']},bs={r_bad_svg['ok']},cs={r_color_svg['warnings']}) "
+                f"br25={ok_br25}(f_ok={b25_fail['ok']},fw={b25_fail['warnings']},ok={b25_ok['ok']},ow={b25_ok['warnings']},oe={b25_ok['errors']})"
+            )
+    except Exception as exc:
+        c25_detail = str(exc)
+    rep.add("防复发体系：fig_vertical/fig_bubble/SVG物化/断头引用/SVG体检/子问门禁", PASS if ok_25 else FAIL, c25_detail)
+
+    # 26) 配图打印尺寸与排版角色（aside/bubble/w=mm/宽矮条默认限幅/crop宽度估算）
+    ok_26 = False
+    c26_detail = ""
+    try:
+        import render_pdf as _rp26
+        import validate_redo_md as _vr26
+
+        d26 = tmp / "img_layout_26"
+        d26.mkdir(exist_ok=True)
+        strip_png = d26 / "strip.png"
+        sq_png = d26 / "sq.png"
+        strip_png.write_bytes(_make_tiny_png(800, 200))
+        sq_png.write_bytes(_make_tiny_png(1000, 1000))
+
+        h_aside = _rp26.build_html(
+            '## 一、解决问题（共 2 题）\n\n### 1.\n\n普通无图题\n\n> 解：\n\n### 5.\n\n题干内容\n\n![](strip.png "aside")\n',
+            base_dir=d26,
+            strict_images=True,
+        )
+        h_bubble = _rp26.build_html('![](strip.png "bubble")\n', base_dir=d26, strict_images=True)
+        h_custom = _rp26.build_html('![](strip.png "w=64mm noborder right")\n', base_dir=d26, strict_images=True)
+        h_caption = _rp26.build_html('![](sq.png "图1 示意图")\n', base_dir=d26, strict_images=True)
+        h_strip = _rp26.build_html('![](strip.png)\n', base_dir=d26, strict_images=True)
+
+        b_aside = h_aside.split("<body>", 1)[1]
+        b_bubble = h_bubble.split("<body>", 1)[1]
+        b_custom = h_custom.split("<body>", 1)[1]
+        b_caption = h_caption.split("<body>", 1)[1]
+        b_strip = h_strip.split("<body>", 1)[1]
+
+        ok_html26 = (
+            b_aside.count('<div class="q-aside">') == 1
+            and b_aside.find("普通无图题") < b_aside.find('<div class="q-aside">') < b_aside.find("题干内容")
+            and '<div class="q-aside-main">' in b_aside
+            and '<div class="q-aside-media">' in b_aside
+            and 'class="img-aside" />' in b_aside
+            and 'title="aside"' not in b_aside
+            and "img-strip" not in b_aside
+            and 'class="img-bubble" />' in b_bubble
+            and 'title="bubble"' not in b_bubble
+            and "max-width:64mm" in b_custom
+            and 'class="img-noborder img-right"' in b_custom
+            and 'title="w=64mm' not in b_custom
+            and "img-strip" not in b_custom
+            and 'title="图1 示意图"' in b_caption
+            and 'class="img-strip" />' in b_strip
+        )
+
+        cropped_26 = d26 / "cropped_bubble.png"
+        c_cr, o_cr = run([
+            sys.executable, str(SCRIPTS / "crop_image.py"),
+            str(sq_png), "--box", "0.63,0.40,0.998,0.52", "-o", str(cropped_26),
+        ], env=env)
+        cr_json = json.loads(o_cr) if c_cr == 0 else {}
+        ok_crop26 = (
+            c_cr == 0
+            and 60 <= int(cr_json.get("print_width_mm", -1)) <= 68
+            and cr_json.get("suggested_md_hint") == "aside"
+        )
+
+        r_vr26 = _vr26.validate_redo_markdown(
+            '## 一、解决问题（共 2 题）\n\n### 1.\n\n如图。\n\n![](strip.png "aside")\n\n> 解：\n\n> 答：＿＿＿＿＿＿＿＿\n\n'
+            '### 2.\n\n如图。\n\n![](sq.png "w=65mm noborder")\n\n> 解：\n\n> 答：＿＿＿＿＿＿＿＿\n',
+            base_dir=d26,
+        )
+        ok_vr26 = r_vr26["ok"] and not r_vr26["errors"] and not r_vr26["warnings"]
+
+        ok_26 = ok_html26 and ok_crop26 and ok_vr26
+        if not ok_26:
+            c26_detail = (
+                f"html={ok_html26} crop={ok_crop26}(rc={c_cr},json={cr_json}) "
+                f"vr={ok_vr26}(err={r_vr26['errors']},warn={r_vr26['warnings']})"
+            )
+    except Exception as exc:
+        c26_detail = str(exc)
+    rep.add("配图打印尺寸与排版角色（aside/bubble/w=mm/宽矮条限幅/crop估算）", PASS if ok_26 else FAIL, c26_detail)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

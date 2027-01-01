@@ -165,9 +165,43 @@ li img, p > img, .mistake-img img {
   object-fit: contain;
   margin: 2mm 0;
   background: #fff;
-  border: 0.2mm solid #ccc;
-  border-radius: 1mm;
+  border: none;
+  border-radius: 0;
   break-inside: avoid;
+}
+img.img-sm { max-width: 58mm; max-height: 36mm; }
+img.img-md { max-width: 105mm; max-height: 55mm; }
+img.img-lg { max-width: 85%; max-height: 75mm; }
+img.img-bubble { max-width: 62mm; max-height: 24mm; border: none; margin: 1mm 0 1.5mm auto; }
+img.img-aside { max-width: 64mm; max-height: 28mm; border: none; margin: 1mm 0 1.5mm auto; }
+img.img-strip { max-width: 105mm; max-height: 30mm; }
+img.img-left { margin-left: 0; margin-right: auto; }
+img.img-center { margin-left: auto; margin-right: auto; }
+img.img-right { margin-left: auto; margin-right: 0; }
+img.img-noborder { border: none; border-radius: 0; }
+img.img-border { border: 0.2mm solid #ccc; border-radius: 1mm; }
+
+.q-aside {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4mm;
+  margin: 3.5mm 0 1.5mm;
+  break-inside: avoid;
+}
+.q-aside-main { flex: 1 1 auto; min-width: 0; }
+.q-aside-main > .q-inline { margin: 0; }
+.q-aside-main > p { margin: 0; }
+.q-aside-media { flex: 0 0 auto; display: flex; align-items: flex-start; justify-content: flex-end; }
+.q-aside-media img {
+  display: block;
+  width: auto;
+  max-width: 64mm;
+  max-height: 28mm;
+  height: auto;
+  margin: 0;
+  border: none;
+  object-fit: contain;
 }
 
 /* ---- 纯 Markdown 作答框与书写横线（PDF 打印自动放大） ---- */
@@ -219,6 +253,7 @@ blockquote.answer-box {
   break-inside: avoid;
 }
 blockquote.answer-box p { margin: 0; }
+blockquote.answer-box.calc-box { min-height: 50mm; }
 
 /* 纯题重做单：裸题号 <h3>1.</h3> 自动与首段题干同行（悬挂缩进） */
 .q-inline { display: flex; align-items: baseline; gap: 1.5mm; margin: 3.5mm 0 1.5mm; break-inside: avoid; }
@@ -229,4 +264,5 @@ blockquote.answer-box p { margin: 0; }
 .q-inline:has(+ .fig),
 .q-inline:has(+ table.fill-table),
 .q-inline:has(+ blockquote.answer-box),
+.q-aside:has(+ blockquote.answer-box),
 p:has(+ blockquote.answer-box) { break-after: avoid; }

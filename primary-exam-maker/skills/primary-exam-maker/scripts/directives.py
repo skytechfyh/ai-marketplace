@@ -5,11 +5,14 @@
 """
 from __future__ import annotations
 
+import argparse
 import base64
 import math
 import re
 import shlex
+import sys
 from html import escape
+from pathlib import Path
 
 # ---- 田字格 / 拼音格 -------------------------------------------------------
 
@@ -994,6 +997,302 @@ def fig_dotarray(rows=None, cols=None, split_row="", split_col="", dot_r="1.4", 
     return _svg(W, H, "".join(parts))
 
 
+def _norm_vert_op(op: str) -> str:
+    raw = str(op or "").strip()
+    if raw in ("+", "＋"):
+        return "+"
+    if raw in ("-", "－", "−"):
+        return "−"
+    if raw in ("×", "x", "X", "*", "·"):
+        return "×"
+    raise ValueError(f"fig_vertical 不支持的运算符 {op!r}（仅支持 + / - / ×）")
+
+
+def _parse_box_spec(box: str) -> tuple[int, str]:
+    raw = str(box or "").strip()
+    if not raw:
+        raise ValueError("box 不能为空")
+    if ":" in raw:
+        row_s, _, target = raw.partition(":")
+        row_idx = _int(row_s.strip(), "box 行号", 1, 10)
+        target = target.strip()
+    else:
+        row_idx, target = 1, raw
+    if not target:
+        raise ValueError(f"box={box!r} 缺少目标数字")
+    return row_idx, target
+
+
+def _parse_arrow_spec(arrow: str) -> tuple[int, str]:
+    raw = str(arrow or "").strip()
+    if ":" in raw:
+        row_s, _, label = raw.partition(":")
+        return _int(row_s.strip(), "arrow 行号", 1, 10), label.strip()
+    return _int(raw, "arrow 行号", 1, 10), ""
+
+
+def _wrap_bubble_text(text: str, max_units: float) -> list[str]:
+    """按全角≈1.0、半角≈0.55 的宽度预算折行（保留显式换行）。"""
+    lines: list[str] = []
+    for para in text.replace("\r\n", "\n").split("\n"):
+        if not para:
+            lines.append("")
+            continue
+        cur = ""
+        used = 0.0
+        for ch in para:
+            w = 1.0 if ord(ch) > 127 else 0.55
+            if cur and used + w > max_units:
+                lines.append(cur)
+                cur = ch
+                used = w
+            else:
+                cur += ch
+                used += w
+        if cur:
+            lines.append(cur)
+    return lines or [""]
+
+
+def _text_visual_units(s: str) -> float:
+    return sum(1.0 if ord(ch) > 127 else 0.55 for ch in s)
+
+
+def fig_vertical(top=None, op=None, bottom=None, result="", rows="", box="", arrow=""):
+    """算理竖式图（纯黑白 SVG）：支持加/减/乘竖式、多行部分积、方框高亮与右侧指示箭头。
+
+    示例：
+      fig_vertical top=43 op=× bottom=3 result=129 box=12
+      fig_vertical top=24 op=× bottom=13 rows="72,24 ,312" box="2:24" arrow="2:表示24个十"
+    """
+    if top is None or op is None or bottom is None:
+        raise ValueError("fig_vertical 需要 top、op、bottom")
+    top_s = str(top).strip()
+    bot_s = str(bottom).strip()
+    if not top_s or not bot_s:
+        raise ValueError("fig_vertical 的 top 和 bottom 不能为空")
+    op_disp = _norm_vert_op(str(op))
+
+    result_s = str(result)
+    rows_s = str(rows)
+    res_rows: list[str] = []
+    if rows_s.strip():
+        res_rows = [r.rstrip("\r\n") for r in rows_s.split(",")]
+        if any(r.strip() == "" for r in res_rows):
+            raise ValueError(f"rows={rows!r} 含空行")
+        if result_s.strip() and res_rows[-1].strip() != result_s.strip():
+            raise ValueError(f"result={result!r} 与 rows 最后一行 {res_rows[-1]!r} 不一致")
+    elif result_s.strip():
+        res_rows = [result_s.strip()]
+
+    max_len = max([len(top_s), len(bot_s)] + [len(r) for r in res_rows])
+    total_cols = max_len + 1  # 第 0 列预留给运算符
+
+    col_w = 5.4
+    row_h = 6.8
+    pad_l = 4.0
+    pad_t = 3.5
+    pad_b = 3.5
+
+    arrow_row_idx = None
+    arrow_label = ""
+    if str(arrow).strip():
+        if not res_rows:
+            raise ValueError("fig_vertical 使用 arrow 时需提供 result 或 rows")
+        arrow_row_idx, arrow_label = _parse_arrow_spec(str(arrow))
+        if arrow_row_idx > len(res_rows):
+            raise ValueError(f"arrow 行号 {arrow_row_idx} 超出结果行数 {len(res_rows)}")
+
+    extra_r = 4.0
+    if arrow_row_idx is not None:
+        extra_r = 10.5 + (_text_visual_units(arrow_label) * 3.4 + 2.0 if arrow_label else 0.0)
+
+    grid_w = total_cols * col_w
+    num_rows = 2 + len(res_rows)
+    gap_after_line = 1.6
+    line_extra_h = gap_after_line if res_rows else 0.0
+    if len(res_rows) >= 2:
+        line_extra_h += gap_after_line
+    W = pad_l + grid_w + extra_r
+    H = pad_t + num_rows * row_h + line_extra_h + pad_b
+
+    def col_cx(col_idx: int) -> float:
+        return pad_l + (col_idx + 0.5) * col_w
+
+    def row_top_y(row_i: int) -> float:
+        y = pad_t + row_i * row_h
+        if row_i >= 2:
+            y += gap_after_line
+        if len(res_rows) >= 2 and row_i >= 2 + len(res_rows) - 1:
+            y += gap_after_line
+        return y
+
+    parts = [f"<rect x='0' y='0' width='{W:.2f}' height='{H:.2f}' fill='#fff'/>"]
+
+    # 高亮框放在数字底层，保证纯黑描边与浅灰填充不遮挡字形
+    if str(box).strip():
+        if not res_rows:
+            raise ValueError("fig_vertical 使用 box 时需提供 result 或 rows")
+        b_row, b_target = _parse_box_spec(str(box))
+        if b_row > len(res_rows):
+            raise ValueError(f"box 行号 {b_row} 超出结果行数 {len(res_rows)}")
+        r_str = res_rows[b_row - 1]
+        pos = r_str.find(b_target)
+        if pos < 0:
+            raise ValueError(f"box 目标 {b_target!r} 未出现在结果第 {b_row} 行 {r_str!r} 中")
+        start_col = total_cols - len(r_str) + pos
+        end_col = start_col + len(b_target) - 1
+        bx = pad_l + start_col * col_w + 0.25
+        bw = (end_col - start_col + 1) * col_w - 0.5
+        by = row_top_y(1 + b_row) + 0.55
+        bh = row_h - 1.1
+        parts.append(
+            f"<rect x='{bx:.2f}' y='{by:.2f}' width='{bw:.2f}' height='{bh:.2f}' "
+            f"rx='1.0' ry='1.0' fill='#eeeeee' stroke='#000' stroke-width='0.65'/>"
+        )
+
+    def draw_chars(s: str, row_i: int) -> None:
+        cy = row_top_y(row_i) + row_h * 0.72
+        start_col = total_cols - len(s)
+        for idx, ch in enumerate(s):
+            if ch == " ":
+                continue
+            cx = col_cx(start_col + idx)
+            parts.append(
+                f"<text x='{cx:.2f}' y='{cy:.2f}' text-anchor='middle' "
+                f"font-size='4.8' font-family='sans-serif' fill='#000'>{escape(ch)}</text>"
+            )
+
+    draw_chars(top_s, 0)
+    # 运算符置于 bottom 左侧
+    op_y = row_top_y(1) + row_h * 0.72
+    parts.append(
+        f"<text x='{col_cx(0):.2f}' y='{op_y:.2f}' text-anchor='middle' "
+        f"font-size='4.8' font-family='sans-serif' fill='#000'>{escape(op_disp)}</text>"
+    )
+    draw_chars(bot_s, 1)
+
+    line1_y = pad_t + 2 * row_h + gap_after_line * 0.45
+    parts.append(
+        f"<line x1='{pad_l:.2f}' y1='{line1_y:.2f}' x2='{pad_l + grid_w:.2f}' y2='{line1_y:.2f}' "
+        f"stroke='#000' stroke-width='0.5'/>"
+    )
+
+    for idx, r_str in enumerate(res_rows):
+        if len(res_rows) >= 2 and idx == len(res_rows) - 1:
+            line2_y = row_top_y(2 + idx) - gap_after_line * 0.55
+            parts.append(
+                f"<line x1='{pad_l:.2f}' y1='{line2_y:.2f}' x2='{pad_l + grid_w:.2f}' y2='{line2_y:.2f}' "
+                f"stroke='#000' stroke-width='0.5'/>"
+            )
+        draw_chars(r_str, 2 + idx)
+
+    if arrow_row_idx is not None:
+        ay = row_top_y(1 + arrow_row_idx) + row_h * 0.52
+        x_tip = pad_l + grid_w + 1.0
+        x_tail = x_tip + 6.5
+        parts.append(
+            f"<line x1='{x_tail:.2f}' y1='{ay:.2f}' x2='{x_tip:.2f}' y2='{ay:.2f}' "
+            f"stroke='#000' stroke-width='0.45'/>"
+            f"<polygon points='{x_tip:.2f},{ay:.2f} {x_tip + 1.8:.2f},{ay - 1.1:.2f} {x_tip + 1.8:.2f},{ay + 1.1:.2f}' fill='#000'/>"
+        )
+        if arrow_label:
+            parts.append(
+                f"<text x='{x_tail + 1.4:.2f}' y='{ay + 1.2:.2f}' font-size='3.3' "
+                f"font-family='sans-serif' fill='#000'>{escape(arrow_label)}</text>"
+            )
+
+    return _svg(W, H, "".join(parts))
+
+
+def fig_bubble(text=None, speaker="", width="78"):
+    """信息型对话气泡条件卡（纯黑白 SVG）：将原卷人物气泡里的隐藏条件独立呈现，不揉进正文。
+
+    示例：
+      fig_bubble speaker="妈妈" text="中途在高速公路服务区休息了 1 小时。" width=78
+    """
+    txt = str(text or "").strip()
+    if not txt:
+        raise ValueError("fig_bubble 需要非空的 text 参数")
+    spk = str(speaker or "").strip()
+    bw_max = _flt(width, "width", 40, 150)
+
+    pad = 3.0
+    pill_gap = 4.2
+    pill_w = max(14.0, _text_visual_units(spk) * 3.8 + 6.0) if spk else 0.0
+    bubble_x = pad + (pill_w + pill_gap if spk else 0.0)
+    avail_bubble_w = bw_max - bubble_x - pad
+    if avail_bubble_w < 24.0:
+        avail_bubble_w = 24.0
+        bw_max = bubble_x + avail_bubble_w + pad
+
+    font_size = 3.6
+    line_h = 5.2
+    inner_pad_x = 3.8
+    inner_pad_y = 2.8
+    max_units = max(6.0, (avail_bubble_w - 2 * inner_pad_x) / font_size)
+    lines = _wrap_bubble_text(txt, max_units)
+    used_units = max(_text_visual_units(ln) for ln in lines)
+    bubble_w = min(avail_bubble_w, max(20.0, used_units * font_size + 2 * inner_pad_x))
+    bubble_h = max(10.5, len(lines) * line_h + 2 * inner_pad_y)
+
+    H = bubble_h + 2 * pad
+    W = bubble_x + bubble_w + pad
+    by = pad
+
+    parts = [f"<rect x='0' y='0' width='{W:.2f}' height='{H:.2f}' fill='#fff'/>"]
+    if spk:
+        pill_h = 7.4
+        py = (H - pill_h) / 2.0
+        parts.append(
+            f"<rect x='{pad:.2f}' y='{py:.2f}' width='{pill_w:.2f}' height='{pill_h:.2f}' "
+            f"rx='3.7' ry='3.7' fill='#f2f2f2' stroke='#000' stroke-width='0.5'/>"
+            f"<text x='{pad + pill_w / 2:.2f}' y='{py + pill_h * 0.67:.2f}' text-anchor='middle' "
+            f"font-size='3.5' font-family='sans-serif' font-weight='600' fill='#000'>{escape(spk)}</text>"
+        )
+
+    # 带左侧尖角的纯白黑边圆角对话气泡（一体 path 描边，不产生内部接缝）
+    rx = 2.2
+    mid_y = by + bubble_h / 2.0
+    tip_x = bubble_x - 2.4
+    neck_top = max(by + rx, mid_y - 1.6)
+    neck_bot = min(by + bubble_h - rx, mid_y + 1.6)
+    d = (
+        f"M {bubble_x + rx:.2f} {by:.2f} "
+        f"H {bubble_x + bubble_w - rx:.2f} "
+        f"Q {bubble_x + bubble_w:.2f} {by:.2f} {bubble_x + bubble_w:.2f} {by + rx:.2f} "
+        f"V {by + bubble_h - rx:.2f} "
+        f"Q {bubble_x + bubble_w:.2f} {by + bubble_h:.2f} {bubble_x + bubble_w - rx:.2f} {by + bubble_h:.2f} "
+        f"H {bubble_x + rx:.2f} "
+        f"Q {bubble_x:.2f} {by + bubble_h:.2f} {bubble_x:.2f} {by + bubble_h - rx:.2f} "
+        f"V {neck_bot:.2f} "
+        f"L {tip_x:.2f} {mid_y:.2f} "
+        f"L {bubble_x:.2f} {neck_top:.2f} "
+        f"V {by + rx:.2f} "
+        f"Q {bubble_x:.2f} {by:.2f} {bubble_x + rx:.2f} {by:.2f} Z"
+    ) if spk else (
+        f"M {bubble_x + rx:.2f} {by:.2f} "
+        f"H {bubble_x + bubble_w - rx:.2f} "
+        f"Q {bubble_x + bubble_w:.2f} {by:.2f} {bubble_x + bubble_w:.2f} {by + rx:.2f} "
+        f"V {by + bubble_h - rx:.2f} "
+        f"Q {bubble_x + bubble_w:.2f} {by + bubble_h:.2f} {bubble_x + bubble_w - rx:.2f} {by + bubble_h:.2f} "
+        f"H {bubble_x + rx:.2f} "
+        f"Q {bubble_x:.2f} {by + bubble_h:.2f} {bubble_x:.2f} {by + bubble_h - rx:.2f} "
+        f"V {by + rx:.2f} "
+        f"Q {bubble_x:.2f} {by:.2f} {bubble_x + rx:.2f} {by:.2f} Z"
+    )
+    parts.append(f"<path d='{d}' fill='#fff' stroke='#000' stroke-width='0.5' stroke-linejoin='round'/>")
+
+    text_y0 = by + (bubble_h - len(lines) * line_h) / 2.0 + line_h * 0.72
+    for i, ln in enumerate(lines):
+        parts.append(
+            f"<text x='{bubble_x + inner_pad_x:.2f}' y='{text_y0 + i * line_h:.2f}' "
+            f"font-size='{font_size:.2f}' font-family='sans-serif' fill='#000'>{escape(ln)}</text>"
+        )
+
+    return _svg(W, H, "".join(parts))
+
+
 # ---- 展开 -----------------------------------------------------------------
 
 DIRECTIVES = {
@@ -1015,6 +1314,8 @@ DIRECTIVES = {
     "fig_target": fig_target,
     "fig_pattern": fig_pattern,
     "fig_dotarray": fig_dotarray,
+    "fig_vertical": fig_vertical,
+    "fig_bubble": fig_bubble,
     "lianxian": lianxian,
     "zhaopengyou": zhaopengyou,
     "caizimi": caizimi,
@@ -1056,3 +1357,143 @@ def expand(text):
 
 CROSS_URI = _CROSS
 PINYIN_URI = _PINYIN_LINES
+
+_SVG_TAG_RE = re.compile(r"<svg\b[^>]*>.*?</svg>", re.DOTALL | re.IGNORECASE)
+_STYLE_DIM_RE = re.compile(r"\b(width|height)\s*:\s*([0-9.]+(?:mm|px|cm|em|pt|%)?)", re.IGNORECASE)
+_FIG_PAT = re.compile(r"(^[ \t]*)?\{\{\s*(fig_\w+)([^{}]*)\}\}", re.MULTILINE)
+
+
+def _parse_directive_kwargs(argstr: str, line: int | None = None) -> dict[str, str]:
+    kwargs: dict[str, str] = {}
+    for tok in shlex.split(argstr):
+        k, eq, v = tok.partition("=")
+        if not eq:
+            prefix = f"第 {line} 行：" if line is not None else ""
+            raise ValueError(f"{prefix}参数 {tok!r} 应为 key=value")
+        kwargs[k] = v
+    return kwargs
+
+
+def extract_svg(html: str) -> str:
+    """从 fig_* 返回的 HTML 片段中提取独立 SVG，并确保含 xmlns 与 width/height 属性。"""
+    m = _SVG_TAG_RE.search(html or "")
+    if not m:
+        raise ValueError("指令输出中未找到 <svg> 标签")
+    svg = m.group(0)
+    open_end = svg.find(">")
+    open_tag = svg[:open_end]
+    rest = svg[open_end:]
+    if "xmlns=" not in open_tag:
+        open_tag = open_tag.replace("<svg", "<svg xmlns='http://www.w3.org/2000/svg'", 1)
+    style_m = re.search(r"style\s*=\s*(['\"])(.*?)\1", open_tag, re.IGNORECASE)
+    if style_m:
+        dims = {k.lower(): v for k, v in _STYLE_DIM_RE.findall(style_m.group(2))}
+        if "width" in dims and not re.search(r"\bwidth\s*=", open_tag.replace(style_m.group(0), "")):
+            open_tag += f" width='{dims['width']}'"
+        if "height" in dims and not re.search(r"\bheight\s*=", open_tag.replace(style_m.group(0), "")):
+            open_tag += f" height='{dims['height']}'"
+    return open_tag + rest
+
+
+def render_fig_svg(name: str, kwargs: dict[str, str]) -> str:
+    """仅允许 fig_* 指令，返回独立可保存的 SVG 源码。"""
+    if not name.startswith("fig_") or name not in DIRECTIVES:
+        avail = ", ".join(k for k in DIRECTIVES if k.startswith("fig_"))
+        raise ValueError(f"未知图形指令 {name!r}，可用：{avail}")
+    try:
+        html = DIRECTIVES[name](**kwargs)
+    except TypeError as exc:
+        raise ValueError(f"{name} 参数错误：{exc}") from None
+    return extract_svg(html)
+
+
+def materialize_figures(
+    md_text: str,
+    figures_dir: Path,
+    *,
+    rel_prefix: str = "figures",
+    name_prefix: str = "fig",
+) -> tuple[str, list[Path]]:
+    """将 Markdown 中所有 {{fig_* ...}} 导出为独立 SVG 文件，并替换为 ![](rel_prefix/xxx.svg)。
+
+    仅处理 fig_* 图形指令，不触碰 tianzige/pinyin_tianzige/fourline/blank/workspace 等排版指令。
+    """
+    written: list[Path] = []
+    counter = 0
+
+    def repl(m: re.Match[str]) -> str:
+        nonlocal counter
+        indent, name, argstr = m.group(1) or "", m.group(2), m.group(3)
+        line = md_text.count("\n", 0, m.start()) + 1
+        kwargs = _parse_directive_kwargs(argstr, line=line)
+        try:
+            svg = render_fig_svg(name, kwargs)
+        except ValueError as exc:
+            raise ValueError(f"第 {line} 行：{name}：{exc}") from None
+        counter += 1
+        short = name[4:] if name.startswith("fig_") else name
+        filename = f"{name_prefix}_{counter:02d}_{short}.svg"
+        figures_dir.mkdir(parents=True, exist_ok=True)
+        out_file = figures_dir / filename
+        out_file.write_text(svg + "\n", encoding="utf-8")
+        written.append(out_file)
+        prefix = rel_prefix.rstrip("/")
+        img_ref = f"{prefix}/{filename}" if prefix else filename
+        return f"{indent}![]({img_ref})"
+
+    return _FIG_PAT.sub(repl, md_text), written
+
+
+def _cli_main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="渲染或物化导出 primary-exam-maker 的 L1 矢量图形指令（SVG）")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_ren = sub.add_parser("render", help="将单个 {{fig_*}} 指令渲染为独立 SVG 文件")
+    p_ren.add_argument("fig_name", help="如 fig_vertical / fig_bubble / fig_numline")
+    p_ren.add_argument("kv", nargs="*", help="key=value 参数列表")
+    p_ren.add_argument("-o", "--out", type=Path, required=True, help="输出 SVG 路径")
+
+    p_mat = sub.add_parser("materialize", help="将 Markdown 内所有 {{fig_*}} 导出为 SVG 并替换为图片引用")
+    p_mat.add_argument("input", type=Path, help="输入 Markdown 文件路径")
+    p_mat.add_argument("--figures-dir", type=Path, default=None, help="SVG 输出目录（默认：<md同级>/figures）")
+    p_mat.add_argument("--prefix", default="fig", help="生成 SVG 文件名前缀（默认：fig）")
+    p_mat.add_argument("--rel-prefix", default=None, help="替换进 MD 的相对路径前缀（默认根据 figures-dir 计算）")
+    p_mat.add_argument("-o", "--out", type=Path, default=None, help="输出 Markdown 路径")
+    p_mat.add_argument("--in-place", action="store_true", help="就地覆盖输入 Markdown 文件")
+
+    args = ap.parse_args(argv)
+    if args.cmd == "render":
+        kwargs = _parse_directive_kwargs(" ".join(shlex.quote(x) for x in args.kv))
+        svg = render_fig_svg(args.fig_name, kwargs)
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(svg + "\n", encoding="utf-8")
+        print(f"OK: {args.out}")
+        return 0
+
+    if not args.input.is_file():
+        sys.exit(f"错误：文件不存在：{args.input}")
+    if not args.in_place and args.out is None:
+        sys.exit("错误：materialize 必须指定 --in-place 或 -o <out.md>")
+    out_md = args.input if args.in_place else args.out
+    fig_dir = args.figures_dir or (out_md.resolve().parent / "figures")
+    if args.rel_prefix is not None:
+        rel_prefix = args.rel_prefix
+    else:
+        try:
+            rel_prefix = fig_dir.resolve().relative_to(out_md.resolve().parent).as_posix()
+        except ValueError:
+            rel_prefix = "figures"
+    new_text, written = materialize_figures(
+        args.input.read_text(encoding="utf-8"),
+        fig_dir,
+        rel_prefix=rel_prefix,
+        name_prefix=args.prefix,
+    )
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text(new_text, encoding="utf-8")
+    print(f"OK: 导出 {len(written)} 张 SVG → {out_md}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main())

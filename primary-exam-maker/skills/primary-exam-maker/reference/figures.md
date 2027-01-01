@@ -16,7 +16,7 @@
 
 ## L1：矢量 SVG（首选）
 
-### 1. 内置 13 个 `fig_*` 指令
+### 1. 内置 15 个 `fig_*` 指令
 
 所有指令均可在 Markdown 中写成 `{{指令 参数=值}}`，也可在试卷 JSON 的 `item.figure` 字段中写成 `{"type": "<去掉 fig_ 后的名称>", ...}`。
 
@@ -35,13 +35,24 @@
 | `fig_target` | `target` | `rings="100,10,1"`, `hits=""`, `title=""`, `group=""` | 射击靶盘（2–5 环；单靶 `hits='100:2,10:3,1:1'`；多靶对比 `group='丽丽@100:2,10:3|萌萌@100:3,1:4'`，1–3 个靶，弹孔自动避开 12 点钟数字） |
 | `fig_pattern` | `pattern` | `seq`, `size=8`, `gap=2.5`, `blank=0` | 规律图形串。`seq` 支持 `smile`/`circle`/`square`/`tri`/`star` × `_w`/`_g`/`_b` 及 `blank`（可用 `*N` 重复，如 `smile_w*3,smile_g*2`，总长 1–24）；`blank` 在末尾追加虚线空位 |
 | `fig_dotarray` | `dotarray` | `rows`, `cols`, `split_row=""`, `split_col=""`, `dot_r=1.4`, `gap=5.5` | 规则点阵图（1–12 行 × 1–15 列）；可选 `split_row` / `split_col` 画虚线拆分参考线 |
+| `fig_vertical` | `vertical` | `top`, `op`, `bottom`, `result=""`, `rows=""`, `box=""`, `arrow=""` | 算理竖式图（纯黑白 SVG）；支持多行部分积（`rows="72,24 ,312"`）、方框高亮（`box="12"` 或 `box="2:24"`）与指示箭头（`arrow="2:说明"`） |
+| `fig_bubble` | `bubble` | `text`, `speaker=""`, `width=78` | 信息型对话气泡条件卡（纯黑白 SVG）；把原卷人物气泡里的隐藏条件独立呈现，不揉进正文 |
 
-### 2. 独立 SVG 文件约定（`figures/<name>.svg`）
+### 2. 独立 SVG 文件与物化导出（`figures/<name>.svg`）
 
-内置指令无法覆盖的简单线条图（如折线示意图、线段图、简单拼接图形），可直接编写独立 SVG 文件存入与 Markdown 同级的 `figures/` 目录，并在题干中用标准图片语法引用：`![图题](figures/example.svg)`。
+内置指令无法覆盖的简单**抽象**线条图（如折线示意图、线段图、简单拼接图形），可直接编写独立 SVG 文件存入与 Markdown 同级的 `figures/` 目录，并在题干中用标准图片语法引用：`![图题](figures/example.svg)`。
 
-- 必须包含 `viewBox` 与明确的宽高比例；
-- 统一使用纯白背景（`#fff`）与纯黑描边（`#000`），避免彩色和复杂渐变；
+- **导出 `{{fig_*}}` 以便 Markdown 编辑器直接预览**：普通编辑器不解析 `{{fig_*}}` 指令，可用 `directives.py` 一键物化为标准 `![](figures/*.svg)` 图片引用（`build_redo_md.py` 也支持 `--materialize-figs`）：
+  ```bash
+  python3 "$SKILL_DIR/scripts/directives.py" render fig_vertical top=43 op=× bottom=3 result=129 box=12 -o figures/v1.svg
+  python3 "$SKILL_DIR/scripts/directives.py" materialize 错题重做单.md --in-place
+  ```
+- **严禁手写 SVG 画具象实物（负面清单）**：羽毛球、汉堡/食物、动物、人物/卡通头像、文具、交通工具、植物、生活场景等具象物品**严禁手写 SVG 拼接**；原图清晰或可清理的必须走 L3 清洁裁剪，模糊或被涂改的走 L2 AI 黑白线稿（精确个数配合 `compose`）。
+- **信息型人物对话框保真规则**：原卷中以人物/动物气泡承载的关键条件（如“妈妈：中途在高速公路服务区休息了 1 小时。”），**严禁揉进正文题干**；应保持原题干不变，优先用 L3 清洁裁剪原图气泡插图，次选 `fig_bubble` 条件卡或 L2 线稿重绘，保留小学生“读图找条件”的能力训练。
+- **独立 SVG 嵌入前视觉回检清单**：
+  - [ ] 必须包含 `<svg ...>` 与 `viewBox` 及明确的宽高比例；
+  - [ ] 统一使用纯白背景（`#fff`）与纯黑/灰阶描边（`#000`），避免彩色和复杂渐变（`validate_redo_md.py` 会对彩色 SVG 发 WARN）；
+  - [ ] 渲染为 PDF/PNG 后目视核对轮廓、圆弧方向、标注位置与尺寸线两端对齐（禁止盲目嵌入）；
 - `render_pdf.py` 会自动将本地 `.svg` 内联为 `data:image/svg+xml;base64,`（`--strict-images` 同样校验其存在且非空）；
 - `validate_exam.py` 已支持在 `stem` 中识别 `![...](...)` 内联配图。
 
@@ -130,3 +141,28 @@ python3 "$SKILL_DIR/scripts/crop_image.py" --manifest crops.json -o crops/
 `crop` → `rotate`（顺时针 `0/90/180/270`）→ `auto_trim`（裁除单边最多 20% 的深色黑边与 `>=248` 多余近白边，保留 6px 安全边距）→ `remove_red` → `adaptive_clean`（局部背景估计归一化去阴影与纸皱，优先于 `print_clean`）→ `print_clean`。
 
 > **重要警告（`--remove-red`）**：若原卷题目**本身印有红色元素**（如靶盘上的红色弹着点、红色虚线、红色高亮图形），**严禁开启 `--remove-red`**，否则会把题目关键条件一并擦除！脚本在检测到被移除红色像素占比超过 `2.0%` 时会向 `stderr` 输出告警，看到告警应立即人工核对或改用 L1 矢量重绘。
+
+---
+
+## 配图打印尺寸与视觉权重（防手机裁图放大成“强提示”）
+
+手机拍摄的高分辨率原卷（如 3000×4000 px）裁出的小气泡图，按浏览器 96 DPI 换算往往宽达 200–300 mm；若不限制打印宽度，会被拉伸成占满整行的巨幅横幅，字号比正文题干（11.5pt）大近一倍，变成过度显眼的“强提醒”。
+
+### 1. 标准 Markdown 图片 `title` 排版提示
+
+`render_pdf.py` 支持在标准 Markdown 图片语法 `![](path "提示词")` 中通过 `title` 传递打印排版角色（零 HTML 侵入；若 `title` 含普通中文图题如 `"图1 示意图"` 则原样保留，不会被误解析）：
+
+| `title` 提示词 | 渲染效果与适用场景 |
+|---|---|
+| `"aside"` | **左题干 + 右小图并排**（flex 两栏，右图 `max-width: 64mm; max-height: 28mm;` 无边框）——**人物对话气泡首选**，1:1 还原练习册排版 |
+| `"bubble"` / `"callout"` | 题干下方**右对齐小图**（`max-width: 62mm; max-height: 24mm;` 无边框） |
+| `"sm"` / `"md"` / `"lg"` | 通用尺寸档：`sm`（≤58×36mm）、`md`（≤105×55mm）、`lg`（≤85%×75mm，默认） |
+| `"w=64mm"` / `"h=28mm"` | 精确限幅（支持 `mm`/`cm`/`%`/`px`），可与对齐/边框词空格组合，如 `"w=64mm noborder right"` |
+| `"left"` / `"center"` / `"right"` | 水平对齐 |
+| `"noborder"` / `"border"` | 边框开关（默认已去掉生硬的矩形灰框，避免对话气泡产生“双重方框”） |
+
+### 2. 视觉权重铁律与自动防放大兜底
+
+- **对话气泡缩放铁律**：人物/动物对话气泡与补充条件小图**必须**使用 `"aside"` 或 `"bubble"`（或 `crop_image.py` 推荐的 `"w=XXmm"`），保证气泡内文字**不大于正文题干（11.5pt）**、无外层灰框。
+- **`crop_image.py` 自动宽度估算**：按 `--box`/`--crop`/`--manifest` 裁剪时，脚本根据原卷宽度占比自动估算 A4 物理宽度并输出 `print_width_mm` 与 `suggested_md_hint`（如 `0.37 × 175mm ≈ 64mm` 且宽高比 ≥ 2.4 时直接推荐 `"aside"`），落盘 Markdown 时应优先采用该提示。
+- **宽矮条图默认限幅**：即使未写 `title`，`render_pdf.py` 检测到本地图片（PNG/SVG/Pillow 支持的位图）宽高比 `≥ 3.2` 时，自动套用 `img-strip`（`max-width: 105mm; max-height: 30mm;`），防止窄高条图被盲目撑满版宽。

@@ -390,6 +390,34 @@ def _crop_with_sips(
     return _sips_dimensions(dst)
 
 
+def _estimate_print_layout(
+    out_w: int,
+    out_h: int,
+    *,
+    src_width: int | None = None,
+    crop_px_w: int | None = None,
+    page_width_mm: float = 175.0,
+) -> dict[str, Any]:
+    """根据原图宽度占比估算 A4 打印物理宽度与推荐 Markdown 图片 title 提示。"""
+    aspect_ratio = round(out_w / out_h, 2) if out_h > 0 else 0.0
+    if src_width and src_width > 0 and crop_px_w and crop_px_w > 0:
+        width_ratio = min(1.0, crop_px_w / src_width)
+        print_width_mm = max(35, min(145, int(round(width_ratio * page_width_mm))))
+        if print_width_mm <= 72 and aspect_ratio >= 2.4:
+            suggested = "aside"
+        elif print_width_mm <= 115:
+            suggested = f"w={print_width_mm}mm"
+        else:
+            suggested = "lg"
+        return {
+            "width_ratio": round(width_ratio, 3),
+            "aspect_ratio": aspect_ratio,
+            "print_width_mm": print_width_mm,
+            "suggested_md_hint": suggested,
+        }
+    return {"aspect_ratio": aspect_ratio}
+
+
 def crop_region(
     src: Path,
     dst: Path,
@@ -402,6 +430,7 @@ def crop_region(
     print_clean: bool = False,
     backend: str | None = None,
     pil_image: Any = None,
+    src_width: int | None = None,
 ) -> dict[str, Any]:
     if rotate not in (0, 90, 180, 270):
         raise ValueError(f"rotate 仅支持 0/90/180/270，实际：{rotate}")
@@ -428,12 +457,15 @@ def crop_region(
             adaptive_clean=adaptive_clean,
             print_clean=print_clean,
         )
-    return {
+    crop_px_w = (px_box[3] - px_box[1]) if rotate in (90, 270) else (px_box[2] - px_box[0])
+    out = {
         "path": str(dst.resolve()),
         "width": out_w,
         "height": out_h,
         "backend": be,
     }
+    out.update(_estimate_print_layout(out_w, out_h, src_width=src_width, crop_px_w=crop_px_w))
+    return out
 
 
 def render_grid_preview(src: Path, dst: Path) -> dict[str, Any]:
@@ -583,8 +615,13 @@ def run_manifest(
             print_clean=print_clean,
             backend=be,
             pil_image=pil_img,
+            src_width=w,
         )
-        results.append({"name": name, "path": res["path"], "width": res["width"], "height": res["height"]})
+        item = {"name": name, "path": res["path"], "width": res["width"], "height": res["height"]}
+        for k in ("print_width_mm", "suggested_md_hint"):
+            if k in res:
+                item[k] = res[k]
+        results.append(item)
     return results
 
 
@@ -684,8 +721,13 @@ def main() -> int:
                     adaptive_clean=args.adaptive_clean,
                     print_clean=args.print_clean,
                     backend=backend,
+                    src_width=w,
                 )
-                results.append({"name": name, "path": res["path"], "width": res["width"], "height": res["height"]})
+                item = {"name": name, "path": res["path"], "width": res["width"], "height": res["height"]}
+                for k in ("print_width_mm", "suggested_md_hint"):
+                    if k in res:
+                        item[k] = res[k]
+                results.append(item)
             print(json.dumps(results, ensure_ascii=False, indent=2))
             return 0
 
@@ -706,6 +748,7 @@ def main() -> int:
             adaptive_clean=args.adaptive_clean,
             print_clean=args.print_clean,
             backend=backend,
+            src_width=w,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
