@@ -83,6 +83,14 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 - **禁止写以 `'='` 或 `'$='` 开头的行内代码**：Dataview 插件默认将 `'='` 前缀的行内代码（如未转义的 `'=='` / `'='` / `'=>'`）解析为行内查询并报 `PARSING FAILED`，统一写成带上下文的形式（如 `` `a == b` ``、`` `(=)` ``、`` `k=v` ``、`` `pat => expr` ``）。
 - **围栏代码块顶格且上下留空行**：不在列表项下写 2~3 空格缩进围栏；Callout 内嵌代码块前后须加空 `>` 分隔；行内引用三反引号时外层用四反引号包裹（```` ```` ```rust ```` ````）。
 
+### 规则 5 — Obsidian 单篇体量与渲染预算（防卡顿 / 内存暴涨）
+
+Obsidian 对单篇超长 Markdown（CodeMirror 6 + 几十张 Mermaid SVG + 代码块高亮）的内存开销极高，因此所有路径都要控制单篇体量：
+
+- **舒适区（推荐）**：单篇 `.md` 控制在 **`40–90 KB`**（`≤ 2,500` 行，Mermaid `≤ 8–10` 张，代码块 `≤ 80` 个）。
+- **硬拆分红线**：成稿超过 **`120 KB`**（或 `> 3,000` 行 / `> 12` 张 Mermaid）时，**必须**按课程模块或 H2 拆分为多篇并配 `00-索引.md`，切勿把多讲长文硬塞进单篇 200+ KB 文件。
+- `check_mermaid.py` 会通过 `[W7]`（体量超限）与 `[W8]`（组件过密）自动提示。
+
 ## 共享阶段：判定文档类型（technical / conceptual，仅 docx/pdf/html、mhtml）
 
 docx/pdf/html 与 mhtml 都在解析阶段判定文档类型（docx/pdf/html 见 [extract-docx-pdf.md](reference/extract-docx-pdf.md) A2，html 复用同一逻辑；mhtml 见 [extract-mhtml.md](reference/extract-mhtml.md) B1），决定可视化强度、版本重对齐是否执行（仅 docx/pdf/html 路径）、核查阈值（`verify_content.py --type`）。判定结果必须在输出中显式声明。资料包目录路径（[organize-course-package.md](reference/organize-course-package.md)）跳过此步骤。
@@ -94,6 +102,8 @@ docx/pdf/html 与 mhtml 都在解析阶段判定文档类型（docx/pdf/html 见
 ## 共享阶段：写入文件
 
 具体写入方式（分段策略、目录/文件命名规则、frontmatter 结构、输出模板）由各自 reference 文件定义——docx/pdf/html 路径按原文章节结构拆分或单篇合并，mhtml 路径固定为单文章模板，不强行统一成同一种输出风格。
+
+> **Vault 规范优先**：写入目标知识库前，先检查其根目录是否存在 `AGENTS.md` / `CLAUDE.md`。若存在，**优先遵循目标 Vault 的目录布局、frontmatter 字段（如 `created`/`updated`/`cssclasses`）、封闭标签白名单与索引页规则**；仅在无 Vault 规范时回退到各自 reference 文件的默认示例。
 
 ## 共享阶段：内容核验（必做）
 

@@ -18,7 +18,9 @@
 | Arg | Default | Description |
 |---|---|---|
 | `paths` | — | 目录路径（glob 扫描）**或**显式文件列表（按给定顺序合并） |
-| `--pattern` | 匹配 `.pdf`/`.docx`/`.doc` | Glob 过滤模式（仅目录模式） |
+| `--pattern` | 匹配 `.pdf`/`.docx`/`.doc`/`.html`/`.htm` | Glob 过滤模式（仅目录模式） |
+| `--list` | off | 列出自然排序后的文件序号与单文件体积（KB），不执行提取 |
+| `--slice` | — | 目录模式下按 1-based 闭区间切片提取（如 `1-4`），配合 `--list` 分批控制体量 |
 | `--title` | 目录名 / 首个文件主干名 | 合并后文档标题 |
 | `--title-from` | `filename` | 每个文件的 H2 章节标题来源：`filename`（默认）/ `heading`（用文档内 H1）/ `auto`（文件名含"第N节/讲/课"时用文件名，否则用 H1） |
 | `--output-dir` | `/tmp/doc_notes_<title>` | 覆盖提取输出目录 |
@@ -31,7 +33,7 @@
 
 ## How chapters are split (one file per top-level chapter)
 
-**默认（推荐）：按 H2 每章一个 `chapter_NN.json`。** 文档的 `1.` `2.` `3.` 标题是天然单元，典型文档只产出几个分块文件；缺少 H2 时自动回退到 H1 或 H3。这些只是**中间处理分块**——默认成稿仍是单篇 `.md`（A6 逐章填入同一个文件），仅在成稿超过 5 MB（A6d）或超大型参考手册时拆分成多篇。
+**默认（推荐）：按 H2 每章一个 `chapter_NN.json`。** 文档的 `1.` `2.` `3.` 标题是天然单元，典型文档只产出几个分块文件；缺少 H2 时自动回退到 H1 或 H3。这些只是**中间处理分块**——中小体量成稿仍是单篇 `.md`（A6 逐章填入同一个文件），仅在成稿超过 120 KB（A6d，或 `> 3,000` 行 / `> 12` 张 Mermaid）或超大型参考手册时拆分成多篇。
 
 **`--no-split`：全部内容放进一个 `chapter_01.json`。** 仅适用于总 section ≤ 90 的小文档；大文档使用它会违反全局规则 1（脚本打 `[WARN]`）。
 
@@ -111,8 +113,10 @@
 ```markdown
 ---
 title: "[doc title] · 索引"
-tags: [flink, big-data, moc]
-date: <date>
+tags: [type/index, tech/big-data]   # 若目标 Vault 有 AGENTS.md，以其封闭标签白名单为准
+created: <date>
+updated: <date>
+cssclasses: [moc]
 ---
 
 # [doc title]
@@ -125,12 +129,13 @@ date: <date>
 1. [[01-离线批计算与流式计算]] — 批 vs 流的本质区别
 2. [[02-Flink基本概念]] — 分布式有状态流处理框架
 
-## 知识结构总览
+## 学习路径总览
 
-> 📊 全文知识地图
+> 📊 章节进阶链路（无方向陈列改用 HTML 卡片，避免 ROOT 树形扇出）
+
 ```mermaid
-graph LR
-  ROOT["Flink 基础"] --> A["快速认识"] & B["环境与编程"] & C["DataStream 编程"]
+flowchart LR
+  A["01 离线与流式认知"] -->|夯实概念| B["02 Flink 核心架构"] -->|上手编码| C["03 DataStream 编程"]
 ```
 ```
 
@@ -197,10 +202,10 @@ stream.assignTimestampsAndWatermarks(
 - **Scala / Kotlin → Java**：源文档代码块为 `scala`、`scala/java` 或 `kotlin` 时，主代码块改写为基于 **A5 re-baseline map 最新 API** 的 Java 等价实现（先 re-baseline，再转语言），原 Scala/Kotlin 代码放入折叠 `> [!NOTE]- Scala 原版`（内嵌围栏前加空 `>` 行）。
 - **Java / Scala / Kotlin → Python 补充**：每个 ≥3 行的实质性代码块后紧跟折叠 `> [!TIP]- Python 等价实现`，同样采用当前最新稳定版 Python SDK（`pyflink` / `pyspark` / `kafka-python` 等）推荐写法并经官方文档核对。单行 CLI、纯配置（YAML/JSON/XML/Properties）、`bash`/`shell`/`sql`/`text` 或不足 3 行的片段跳过；Python 块不替换主代码块。
 
-## Splitting Oversized Single-File Output (> 5 MB)
+## Splitting Oversized Single-File Output (> 120 KB)
 
-当单篇输出大于 5,242,880 字节（5 MB）或超过 15 讲 / 1,500+ sections 时，无需重跑提取：
+当单篇输出大于 122,880 字节（120 KB）或超过 3,000 行 / 12 张 Mermaid 时，无需重跑提取：
 
 1. 将单一 MD 重命名为 `_draft.md` 备份。
-2. 同目录按 H2 章节拆建 `01-xxx.md`、`02-xxx.md` …，保留相同 frontmatter 与文末 `[!QUESTION]/[!SUCCESS]` 结构。
+2. 同目录按课程模块或 H2 章节拆建 `01-xxx.md`、`02-xxx.md` …（每篇建议 `40–90 KB`），保留相同 frontmatter 与文末 `[!QUESTION]/[!SUCCESS]` 结构，并同步更新内部引用与互链。
 3. 删除 `_draft.md`，补写 `00-索引.md` 链接所有章节。

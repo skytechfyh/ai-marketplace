@@ -91,6 +91,9 @@ python3 $SKILL_DIR/scripts/organize.py \
 **必须**运行 `check_mermaid.py`（用法见 [verification.md](verification.md)）：Step 2 生成了新的
 Mermaid 图，必须核验语法无 `[ERROR]` 才算完成。
 
+- **Vault 规范对齐**：若目标知识库根目录存在 `AGENTS.md` / `CLAUDE.md`，合并稿的 frontmatter（`created`/`updated`/`cssclasses`）与标签须遵循目标 Vault 规范。
+- **体量兜底**：若合并后成稿超过 **`120 KB`**（或 `check_mermaid.py` 报 `[W7]`/`[W8]`），建议将 `## 课件` 与 `## 动手实操` 拆分为 2 篇并互相链接，避免 Obsidian 打开高内存或卡顿。
+
 **不需要**运行 `verify_content.py`：`## 动手实操` 部分是脚本近乎原样合并的现成 md（未经深度提取
 压缩，不存在"散文被压缩掉"的风险）；`## 课件` 部分的完整性由 Step 2 的骨架-填充纪律
 （写完核对标题数量与原始提取的页数量级一致）+ `organize.py` 自身的 Mermaid/表格自动修复共同兜底，

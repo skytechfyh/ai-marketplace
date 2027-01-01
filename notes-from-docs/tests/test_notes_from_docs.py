@@ -98,9 +98,98 @@ class TestCheckMermaid(unittest.TestCase):
         warns = {x[1] for x in self._check_text(sample) if x[0] == "WARN"}
         self.assertTrue({"W1", "W2", "W3", "W4", "W5", "W6"}.issubset(warns), f"got {warns}")
 
+    def test_warnings_w7_and_w8_budget(self):
+        big_bytes = "测试内容。" * 10000  # ~150 KB UTF-8
+        issues_bytes = self._check_text(big_bytes)
+        self.assertEqual([], [x for x in issues_bytes if x[0] == "ERROR"])
+        self.assertIn("W7", {x[1] for x in issues_bytes if x[0] == "WARN"})
+
+        many_lines = "\n".join(f"line {i}" for i in range(3005))
+        issues_lines = self._check_text(many_lines)
+        self.assertEqual([], [x for x in issues_lines if x[0] == "ERROR"])
+        self.assertIn("W7", {x[1] for x in issues_lines if x[0] == "WARN"})
+
+        many_mermaid = "\n\n".join(
+            "```mermaid\nflowchart TD\nA --> B\n```" for _ in range(11)
+        )
+        issues_mermaid = self._check_text(many_mermaid)
+        self.assertEqual([], [x for x in issues_mermaid if x[0] == "ERROR"])
+        self.assertIn("W8", {x[1] for x in issues_mermaid if x[0] == "WARN"})
+
+        many_code = "\n\n".join("```python\nprint(1)\n```" for _ in range(101))
+        issues_code = self._check_text(many_code)
+        self.assertEqual([], [x for x in issues_code if x[0] == "ERROR"])
+        self.assertIn("W8", {x[1] for x in issues_code if x[0] == "WARN"})
+
+        small = (
+            "```mermaid\nflowchart TD\nA --> B\n```\n\n"
+            "```mermaid\nflowchart LR\nC --> D\n```\n\n"
+            + "\n\n".join("```bash\necho ok\n```" for _ in range(5))
+        )
+        small_warns = {x[1] for x in self._check_text(small) if x[0] == "WARN"}
+        self.assertNotIn("W7", small_warns)
+        self.assertNotIn("W8", small_warns)
+
     def test_self_scan_skill_docs_zero_errors(self):
         proc = _run_script("check_mermaid.py", [str(SKILL_DIR)])
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+
+class TestExtractBatch(unittest.TestCase):
+    def test_help_mentions_html_and_slice_list(self):
+        proc = _run_script("extract_batch.py", ["--help"])
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+        self.assertIn(".html", proc.stdout)
+        self.assertIn("--list", proc.stdout)
+        self.assertIn("--slice", proc.stdout)
+
+    def test_list_shows_file_sizes_in_kb(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "01-第一讲.html").write_text("<html><body><p>" + "A" * 2048 + "</p></body></html>", encoding="utf-8")
+            (root / "02-第二讲.html").write_text("<html><body><p>" + "B" * 1024 + "</p></body></html>", encoding="utf-8")
+            proc = _run_script("extract_batch.py", [str(root), "--list"])
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertIn("01-第一讲.html", proc.stdout)
+            self.assertIn("02-第二讲.html", proc.stdout)
+            self.assertIn("KB", proc.stdout)
+
+    def test_suggest_slices_respects_budget_and_oversized_single(self):
+        import extract_batch
+
+        stats = [
+            (1, 200, 30 * 1024),
+            (2, 200, 30 * 1024),
+            (3, 250, 35 * 1024),
+            (4, 600, 95 * 1024),  # single oversized file stays alone
+            (5, 100, 10 * 1024),
+        ]
+        slices = extract_batch._suggest_slices(stats)
+        self.assertEqual(slices, [
+            (1, 2, 400, 60 * 1024),
+            (3, 3, 250, 35 * 1024),
+            (4, 4, 600, 95 * 1024),
+            (5, 5, 100, 10 * 1024),
+        ])
+
+    @unittest.skipUnless(importlib.util.find_spec("bs4") is not None, "bs4 is required for html batch test")
+    def test_oversized_batch_emits_warn_and_slice_suggestions(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "lectures"
+            src.mkdir()
+            para = "技术架构详解与代码实践说明。" * 600  # ~25 KB UTF-8 per file
+            for i in range(1, 5):
+                (src / f"0{i}-第{i}讲.html").write_text(
+                    f"<html><body><h2>第{i}讲</h2><p>{para}</p></body></html>",
+                    encoding="utf-8",
+                )
+            out = root / "out"
+            proc = _run_script("extract_batch.py", [str(src), "--output-dir", str(out)])
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+            self.assertTrue((out / "manifest.json").is_file())
+            self.assertIn("[WARN]", proc.stderr)
+            self.assertIn("--slice", proc.stderr)
 
 
 @unittest.skipUnless(importlib.util.find_spec("bs4") is not None, "bs4 is required for extract_html.py")

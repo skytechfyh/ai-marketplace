@@ -35,8 +35,7 @@
 `ROOT --> M1 --> M1A` 的 Mermaid 树（dagre 自动布局会乱、丑、节点挤成一团），✅ 用 **HTML 卡片**。
 只有当层与层之间**有数据流/调用箭头**时才用 Mermaid。"分区陈列"用卡片，"动态拓扑"用 Mermaid。
 
-**配图密度**：docx/pdf 路径每个一级章节（H2）至少配 1 张图；mhtml 路径每篇笔记至少 2 个可视化块
-（含总结章节的 1 个 mindmap），`conceptual` 类可视化降为辅助（见各自 reference 文件的数量下限说明）。
+**配图密度与单篇渲染预算**：docx/pdf 路径在体量舒适区内每个一级章节（H2）尽量配 1 张图，但**单篇笔记 Mermaid 总数建议控制在 `≤ 8~10` 张**（对应 `check_mermaid.py` `[W8]` 阈值）；简单对比/枚举优先用 Markdown 表格或紧凑 HTML 卡片；若按 H2 配图超过 12 张，应优先拆篇而不是往单篇堆叠大量 SVG。mhtml 路径每篇笔记至少 2 个可视化块（含总结章节的 1 个 mindmap），`conceptual` 类可视化降为辅助（见各自 reference 文件的数量下限说明）。
 
 ## HTML/CSS 卡片（用于多分区信息图）
 

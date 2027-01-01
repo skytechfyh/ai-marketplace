@@ -50,6 +50,54 @@ from extract_docx import (  # noqa: E402
 from extract_html import extract_html  # noqa: E402
 
 SUPPORTED_EXTS = (".pdf", ".docx", ".doc", ".html", ".htm")
+RECOMMENDED_MAX_FILES = 6
+RECOMMENDED_MAX_SECTIONS = 500
+RECOMMENDED_MAX_TEXT_BYTES = 80 * 1024  # 80 KB raw extracted text → ~80–120 KB final note
+
+
+def _section_text_bytes(sections: list) -> int:
+    total = 0
+    for s in sections:
+        total += len((s.get("text") or "").encode("utf-8"))
+        total += len((s.get("markdown") or "").encode("utf-8"))
+    return total
+
+
+def _format_kb(num_bytes: int) -> str:
+    return f"{num_bytes / 1024:.1f} KB"
+
+
+def _suggest_slices(
+    file_stats: list[tuple[int, int, int]],
+    max_sections: int = RECOMMENDED_MAX_SECTIONS,
+    max_text_bytes: int = RECOMMENDED_MAX_TEXT_BYTES,
+    max_files: int = RECOMMENDED_MAX_FILES,
+) -> list[tuple[int, int, int, int]]:
+    """Greedily partition (1-based index, section_count, text_bytes) into balanced slices."""
+    slices: list[tuple[int, int, int, int]] = []
+    if not file_stats:
+        return slices
+    s_idx, sec_sum, byte_sum = file_stats[0]
+    e_idx = s_idx
+    count = 1
+    for idx, sec_cnt, b_cnt in file_stats[1:]:
+        if (
+            count >= max_files
+            or sec_sum + sec_cnt > max_sections
+            or byte_sum + b_cnt > max_text_bytes
+        ):
+            slices.append((s_idx, e_idx, sec_sum, byte_sum))
+            s_idx = e_idx = idx
+            sec_sum = sec_cnt
+            byte_sum = b_cnt
+            count = 1
+        else:
+            e_idx = idx
+            sec_sum += sec_cnt
+            byte_sum += b_cnt
+            count += 1
+    slices.append((s_idx, e_idx, sec_sum, byte_sum))
+    return slices
 
 
 def _natural_key(path: str):
@@ -166,12 +214,12 @@ def _demote_and_merge(title: str, sections: list) -> list:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Merge multiple .docx/.doc/.pdf files into one manifest/chapter set")
+        description="Merge multiple .docx/.doc/.pdf/.html/.htm files into one manifest/chapter set")
     ap.add_argument("paths", nargs="+",
                      help="A single directory to glob-scan, or an explicit list of files "
                           "(explicit lists are merged in the exact order given)")
     ap.add_argument("--pattern", default=None,
-                     help="Glob pattern for directory mode (default: match .pdf/.docx/.doc)")
+                     help="Glob pattern for directory mode (default: match .pdf/.docx/.doc/.html/.htm)")
     ap.add_argument("--title", default=None,
                      help="Title for the merged document (default: directory name, or the "
                           "first file's stem for an explicit file list)")
@@ -193,15 +241,24 @@ def main() -> int:
                      help="List naturally-sorted files with 1-based index and exit without extracting")
     args = ap.parse_args()
 
-    if len(args.paths) == 1 and os.path.isdir(args.paths[0]):
+    slice_offset = 0
+    is_dir_mode = len(args.paths) == 1 and os.path.isdir(args.paths[0])
+    if is_dir_mode:
         dir_path = args.paths[0]
         files = _collect_directory(dir_path, args.pattern)
         if not files:
             sys.exit(f"[ERROR] No supported files found in: {dir_path}")
         if args.list:
-            print(f"共匹配 {len(files)} 个文件（自然排序）：")
-            for idx, f in enumerate(files, 1):
-                print(f"  {idx:2d}. {Path(f).name}")
+            sizes = []
+            for f in files:
+                try:
+                    sizes.append(os.path.getsize(f))
+                except OSError:
+                    sizes.append(0)
+            total_bytes = sum(sizes)
+            print(f"共匹配 {len(files)} 个文件（自然排序，总计 {_format_kb(total_bytes)}）：")
+            for idx, (f, sz) in enumerate(zip(files, sizes), 1):
+                print(f"  {idx:2d}. {Path(f).name}  ({_format_kb(sz)})")
             return 0
         if args.slice:
             m = re.fullmatch(r"(\d+)-(\d+)", args.slice.strip())
@@ -210,6 +267,7 @@ def main() -> int:
             s_idx, e_idx = int(m.group(1)), int(m.group(2))
             if s_idx < 1 or e_idx < s_idx or e_idx > len(files):
                 sys.exit(f"[ERROR] --slice {s_idx}-{e_idx} out of range 1..{len(files)}")
+            slice_offset = s_idx - 1
             files = files[s_idx - 1:e_idx]
         default_title = Path(dir_path.rstrip("/")).name
         source_label = dir_path
@@ -219,16 +277,23 @@ def main() -> int:
             if not os.path.exists(f):
                 sys.exit(f"[ERROR] File not found: {f}")
         if args.list:
-            for idx, f in enumerate(files, 1):
-                print(f"  {idx:2d}. {Path(f).name}")
+            sizes = []
+            for f in files:
+                try:
+                    sizes.append(os.path.getsize(f))
+                except OSError:
+                    sizes.append(0)
+            total_bytes = sum(sizes)
+            print(f"共列出 {len(files)} 个文件（总计 {_format_kb(total_bytes)}）：")
+            for idx, (f, sz) in enumerate(zip(files, sizes), 1):
+                print(f"  {idx:2d}. {Path(f).name}  ({_format_kb(sz)})")
             return 0
         default_title = Path(files[0]).stem
         source_label = " | ".join(files)
 
-    if len(files) > 15:
-        print(f"[INFO] 当前批次包含 {len(files)} 个文件（>15）：若总 sections 超过 ~1500，"
-              f"建议按课程模块用 --slice 拆为 3~6 个主题批次分别生成笔记并配 00-索引.md，"
-              f"避免单篇 .md 过长（上万行）。", file=sys.stderr)
+    if len(files) > RECOMMENDED_MAX_FILES:
+        print(f"[WARN] 当前批次包含 {len(files)} 个文件（建议长讲义 2~4 讲、短 PPT 5~6 讲，"
+              f"以控制成稿 ≤ 120 KB，避免 Obsidian 高内存/卡顿）。", file=sys.stderr)
 
     title = args.title or default_title
 
@@ -250,6 +315,7 @@ def main() -> int:
             sys.exit("[ERROR] --split-level must be auto, 2, or 3")
 
     img_counter = [0]
+    file_stats: list[tuple[int, int, int]] = []
     all_sections = [{"type": "heading", "level": 1, "text": title}]
     print(f"合并顺序（共 {len(files)} 个文件）：")
     for i, f in enumerate(files, 1):
@@ -258,10 +324,30 @@ def main() -> int:
         _rehome_images(sections, scratch_dir, shared_img_dir, img_counter)
         merged = _demote_and_merge(file_title, sections)
         n_images = sum(1 for s in sections if s.get("type") == "image")
-        print(f"  {i:2d}. {Path(f).name}  →  \"{file_title}\"  ({len(sections)} sections, {n_images} images)")
+        text_bytes = _section_text_bytes(sections)
+        file_stats.append((slice_offset + i, len(sections), text_bytes))
+        print(f"  {i:2d}. {Path(f).name}  →  \"{file_title}\"  ({len(sections)} sections, {_format_kb(text_bytes)}, {n_images} images)")
         all_sections.extend(merged)
 
     shutil.rmtree(scratch_root, ignore_errors=True)
+
+    total_sections = sum(x[1] for x in file_stats)
+    total_text_bytes = sum(x[2] for x in file_stats)
+    if total_sections > RECOMMENDED_MAX_SECTIONS or total_text_bytes > RECOMMENDED_MAX_TEXT_BYTES:
+        print(
+            f"[WARN] 当前批次提取总计 {total_sections} sections / {_format_kb(total_text_bytes)} 原始文本，"
+            f"超出 Obsidian 单篇舒适预算（建议 ≤ {RECOMMENDED_MAX_SECTIONS} sections 且 "
+            f"≤ {_format_kb(RECOMMENDED_MAX_TEXT_BYTES)} 原始文本，对应成稿 ≤ 120 KB）。",
+            file=sys.stderr,
+        )
+        if len(file_stats) > 1:
+            slices = _suggest_slices(file_stats)
+            print("       建议改用 --slice 按以下批次拆分并配 00-索引.md：", file=sys.stderr)
+            for s_idx, e_idx, sec_sum, byte_sum in slices:
+                print(
+                    f"         --slice {s_idx}-{e_idx}  ({sec_sum} sections, {_format_kb(byte_sum)})",
+                    file=sys.stderr,
+                )
 
     print()
     _finalize(all_sections, source_label, shared_img_dir, img_counter[0],

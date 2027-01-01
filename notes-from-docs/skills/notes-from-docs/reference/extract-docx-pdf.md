@@ -15,8 +15,9 @@
 > 🚨 **两个"拆分"是不同的东西，不要混为一谈：**
 > - **提取分块**（`chapter_NN.json`）：只是给模型逐块读写用的**处理单元**，默认按 H2 拆，
 >   服务于全局规则 1（Chunk everything）。
-> - **成稿篇数**（输出几个 `.md`）：默认**单篇**——无论有几个 `chapter_NN.json`，都逐个
->   chapter 填进**同一个** `.md`；只有成稿 > 5 MB 才拆成多篇（见 A6d）。
+> - **成稿篇数**（输出几个 `.md`）：中小体量默认**单篇**——无论有几个 `chapter_NN.json`，都逐个
+>   chapter 填进**同一个** `.md`；一旦成稿 **`> 120 KB`**（或 `> 3,000` 行 / `> 12` 张 Mermaid）
+>   就必须拆成多篇（见 A6d），以保证 Obsidian 流畅渲染。
 >
 > 因此"用户要一篇 md" **不等于**要加 `--no-split`。`--no-split` 会把全部内容塞进一个
 > `chapter_01.json`，几百个 section 一次读不完（脚本会打 `[WARN]`），仅适用于总共
@@ -28,7 +29,7 @@ python3 $SKILL_DIR/scripts/extract_docx.py \
   "/path/to/document.docx"
 ```
 
-写完 MD 后用 `wc -c` 检查**成稿 MD 大小**；**超过 5 MB** 时再按 H2 手动拆分（见 A6d）。适用于 `.docx` / `.doc` / `.pdf` 所有格式。
+写完 MD 后用 `wc -c -l` 检查**成稿 MD 大小与行数**；**超过 120 KB**（或 `> 3,000` 行 / `> 12` 张 Mermaid）时按模块或 H2 拆分（见 A6d）。适用于 `.docx` / `.doc` / `.pdf` 所有格式。
 
 **极小文档（总 section ≤ 90）可选 `--no-split`**，省掉多个 chapter 文件：
 ```bash
@@ -77,7 +78,7 @@ python3 $SKILL_DIR/scripts/extract_batch.py \
 - 每个源文件在合并结果里天然成为**一个 H2 章节**，也就是一个 `chapter_NN.json`；该文件内部原有的标题全部降到 H3/H4，
   不会与合成的 H2 抢章节边界。**合并成一篇 md 时也不要加 `--no-split`**：6 节课合进一个
   `chapter_01.json` 会有 700+ section，无法分块读写。正确做法是按 chapter 逐个读，逐个 H2 写进同一个 `.md`。
-- **大批量训练营/预习资料分批准则**：当待合并文件 **> 12–15 个** 或预计总 `sections` **> 1,500**（如 30–40+ 讲课前预习），即使最终体积不满 5 MB，也**不要**硬塞进单篇 2 万行笔记——先用 `--list` 查看全量排序，按课程模块划分并用 `--slice START-END` 拆为 **3–6 个主题批次**分别提取和成稿，最后补一份 `00-索引.md` 串联全篇。
+- **大批量训练营/预习资料分批准则**：先用 `--list` 查看全量排序与**每个源文件体积（KB）**。按实际体量而非纯文件数切分——长技术讲义建议每批 **2–4 讲**（约 `300–500 sections` / 原始提取文本 `≤ 80 KB`），短 PPT 讲义可放宽到 **5–6 讲**；当 `extract_batch.py` 基于提取体量打印 `[WARN]` 并给出 `--slice START-END` 建议时，直接按建议拆为多批分别提取和成稿，最后补一份 `00-索引.md` 串联全篇，避免产出 200+ KB 的 Obsidian 卡顿巨型单篇。
 - **章节标题默认取文件名**（`--title-from filename`）：讲义/PPT 型 PDF 的封面大字通常是
   *标语*（如"工具太多不可怕，没有地图才可怕。"），真正的章节名在文件名里（"第4节：选型力：
   看懂 AI 编程工具的七层架构"）。需要用文档内 H1 时传 `--title-from heading`。
@@ -88,6 +89,8 @@ python3 $SKILL_DIR/scripts/extract_batch.py \
   超大型参考手册、内容彼此独立的文档，仍按单文件模式逐个处理。
 
 ## A1 — Decide output location
+
+> 若目标知识库根目录存在 `AGENTS.md` / `CLAUDE.md`，**目录落位、frontmatter 字段与标签白名单一律以目标 Vault 规范为准**；下表仅作默认参考（以 SecondBrain 常见结构为例）。
 
 | Doc topic | Target |
 |---|---|
@@ -118,10 +121,10 @@ python3 $SKILL_DIR/scripts/extract_batch.py \
 
 Output structure — 两种模式：
 
-**单篇输出（中小规模默认，与是否 `--no-split` 无关）：** 全部内容写入一个 `.md`，写完用 `wc -c` 检查**成稿 MD 大小**，**超过 5 MB** 或文件数 **> 12–15 个**（总 `sections` > 1,500）时按模块/H2 拆分为多篇 + `00-索引.md`：
+**单篇输出（中小规模默认，与是否 `--no-split` 无关）：** 全部内容写入一个 `.md`，写完用 `wc -c -l` 检查**成稿 MD 大小与行数**，**超过 120 KB**（或 `> 3,000` 行 / `> 12` 张 Mermaid / 原始提取 `> 500 sections`）时按模块或 H2 拆分为多篇 + `00-索引.md`：
 ```
 240_AI/AI大模型基础/
-└── 01-AI大模型基础认知.md      # 全部章节合并在一个文件里（成稿 ≤ 5 MB 且主题集中时保持单文件）
+└── 01-AI大模型基础认知.md      # 全部章节合并在一个文件里（成稿 ≤ 120 KB 且 ≤ 3,000 行时保持单文件）
 ```
 
 **多文件模式（按课程模块分篇 / 超大型参考手册）：** one sub-dir per source doc/course module, plus `00-索引.md`（预习资料可用 `00-1-…`、`00-2-…`，正式章节从 `01-…` 起编）：
@@ -269,11 +272,7 @@ Prints per-chapter suggestions: which sections describe architecture / flow / st
 comparison / hierarchy, and the matching diagram type + scaffold. Use as hints — you
 draw one diagram per concept（规则与模板见 [visualization.md](visualization.md)）。
 
-> **配图密度**：每个**一级章节（H2）至少配 1 张图**（Mermaid 优先）。凡是描述"关系"的
-> 地方都该有图——流程、架构、分层、对比、时间线、决策。**单文件模式不要因为是一个文件就
-> 只画一两张图**：按 H2 章节数来保证覆盖。源文档里的示意图（决策树、结构图、流程图、关系图）
-> 一律**重绘为 Mermaid**（见 A4 决策表），只有坐标图/散点图/真实截图这类 Mermaid 画不出
-> 的才上传 OSS 嵌入。
+> **配图密度与单篇上限**：在舒适区内每个**一级章节（H2）尽量配 1 张图**（流程/架构/时序/决策用 Mermaid），但**单篇 Mermaid 总数控制在 `≤ 8–10` 张**（避免单篇堆叠 15–25 张 SVG 导致 Obsidian 高内存与卡顿）。简单对比、参数清单或无方向陈列优先用 Markdown 表格或紧凑 HTML 卡片；如果按 H2 配图会超过 12 张，说明单篇体量过大，应**先拆篇**再配图。源文档里的示意图（决策树、结构图、流程图、关系图）一律**重绘为 Mermaid**（见 A4 决策表），只有坐标图/散点图/真实截图这类 Mermaid 画不出的才上传 OSS 嵌入。
 
 ## A6 — Write each chapter file (skeleton → fill, ONE chapter at a time)
 
@@ -297,14 +296,17 @@ with `<!-- FILL -->` placeholders. Use the chapter's `parent` field for the brea
 > 都要在骨架中出现，一个不漏。填充时**每次只读当前要写的那个 `chapter_NN.json`**，不要
 > 把整个 manifest 读进上下文，也不要另外把全文导出成 txt 再读。
 
+> **Frontmatter 与标签对齐**：写骨架前先检查目标 Vault 根目录是否有 `AGENTS.md` / `CLAUDE.md`，优先遵循其 `created`/`updated`/`cssclasses` 字段名与封闭标签白名单（禁止随意写无前缀裸标签）。以下示例遵循常见的命名空间白名单风格：
+
 ```markdown
 ---
 title: "[chapter heading]"
 source_doc: "[original filename]"
 source_version: "Flink 1.15"
 current_version: "Flink 1.20"
-tags: [flink, big-data, streaming]
-date: <date +%Y-%m-%d>
+tags: [tech/big-data]
+created: <date +%Y-%m-%d>
+updated: <date +%Y-%m-%d>
 ---
 
 > 所属章节：[[00-索引]] · 上级：[parent]
@@ -324,7 +326,7 @@ version is never the main subject — the current stable release is.
 > - A2 判定为**课程项目型 technical** 时，走 A5 的旁注模式：课程代码原样保留，新版差异只写在折叠的 `[!WARNING]` 里，下面几条"按新版改写"的要求不适用于项目自有代码；
 > - A5 **降级失败**（版本重对齐未完成）时同理：保留原文写法，只加文首警告。
 
-- **章节级（A1）**：若需在知识库新建目录须先征得用户确认；命中同系列目录（如 `01-第一周-…`）时对齐其命名、frontmatter 与 callout 风格；正文超过 5 MB 或 >15 讲 / >1,500 sections 时再拆分为多篇 + `00-索引.md`。
+- **章节级（A1）**：若需在知识库新建目录须先征得用户确认；命中同系列目录（如 `01-第一周-…`）时对齐其命名、frontmatter 与 callout 风格；成稿超过 120 KB 或 `> 3,000` 行 / `> 12` 张 Mermaid 时按模块或 H2 拆分为多篇 + `00-索引.md`。
 - **行文与结构（A6）**：正文始终采用当前最新稳定版写法（课程项目型用旁注模式、降级失败保留原文+WARNING），旧版写法放在折叠 `[!WARNING]- 旧版（X.Y）写法`；按主题合并段落，严禁使用 `\n` 换行（一律 `<br/>`）；对 `truncated: true` 条目可基于官方文档补全并加 `[!NOTE] 原文截断说明`，不可补全则保留原文并标注"（原文截断）"。
 
 **代码语言转换与 Python 补充规则**：源文档为 `scala` / `scala/java` / `kotlin` 时，主代码块须基于 **A5 最新 API** 改写为 Java 实现并将原代码折叠至 `[!NOTE]`；每个 ≥3 行的实质性 `java` / `scala` / `kotlin` 块后附折叠 `> [!TIP]- Python 等价实现`（同样基于最新 Python SDK 并联网核对，单行 CLI/纯配置/SQL/Shell 跳过）。完整模板与例外见 [extract-docx-pdf-reference.md](extract-docx-pdf-reference.md#code-language-conversion-scalakotlin--java--python)。
@@ -353,16 +355,17 @@ about something the chapter never covered). See [verification.md](verification.m
 > items, e.g. 50+ operators), fill it in **several Edits** (a few H4 items each) rather
 > than one. Never write the whole chapter body in one call.
 
-**A6d — 单篇输出：写完后检查大小**
+**A6d — 单篇输出：写完后检查大小与行数**
 
 ```bash
-wc -c "<out_dir>/01-文件名.md"   # 输出字节数
+wc -c -l "<out_dir>/01-文件名.md"   # 输出行数与字节数
 ```
 
 | 大小 / 体量 | 处理方式 |
 |---|---|
-| ≤ 5,242,880 字节（5 MB）且源数 ≤ 15（或已按模块分篇） | 保持当前 `.md`，直接进 A7 |
-| > 5 MB 或单篇超 15 讲 / 1,500+ sections | 按课程模块或 H2 标题拆分为多文件（详见 [extract-docx-pdf-reference.md](extract-docx-pdf-reference.md#splitting-oversized-single-file-output--5-mb)） |
+| `≤ 100 KB`（且 `≤ 2,500` 行、Mermaid `≤ 10` 张） | 舒适区，直接进 A7 |
+| `100–120 KB` | 警戒区，内容紧凑可保留，否则建议按 H2 拆分 |
+| `> 120 KB`（或 `> 3,000` 行 / `> 12` 张 Mermaid） | 必须按课程模块或 H2 标题拆分为多文件（详见 [extract-docx-pdf-reference.md](extract-docx-pdf-reference.md#splitting-oversized-single-file-output--120-kb)） |
 
 ## A7 — Index + 内容核验 + report
 
@@ -421,7 +424,7 @@ python3 $SKILL_DIR/scripts/check_links.py <笔记.md 或笔记目录> \
 ```
 ## 质量核查结果
 - [x] 内容守恒：verify_content RATIO=xx.x% PASS（type=xxx）；数字 0 处 MISSING，枚举 0 处 FLAG
-- [x] Mermaid 语法：check_mermaid 0 ERROR，0 WARN
+- [x] Mermaid 语法与体量：check_mermaid 0 ERROR，0 WARN（无未处理的 W7/W8 体量或组件过密告警）
 - [x] 章节无遗漏：原文 N 个 H2，笔记已覆盖 N 个
 - [x] 配图充分：Mermaid N 个 + LaTeX 公式 M 处 + HTML 卡片 K 个（每个 H2 ≥1 图）
 - [x] 思考题均有参考答案

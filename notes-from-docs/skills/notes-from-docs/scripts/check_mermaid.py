@@ -26,6 +26,8 @@ Obsidian / Markdown 规则：
     [E6] 正文裸露泛型尖括号 <T> / List<String>（非代码、非 HTML/SVG 标签、非自动链接）
     [W5] 顶层/列表围栏使用 2~3 个空格缩进（建议 4 空格或顶格另起）
     [W6] callout 内嵌代码块围栏前后缺少空 `>` 分隔行
+    [W7] 单篇体量过大（> 120 KB 或 > 3,000 行）—— Obsidian 打开易高内存/卡顿，建议按主题或 H2 拆篇
+    [W8] 渲染组件过密（Mermaid > 10 个或代码块 > 100 个）—— 建议拆篇或改用表格/紧凑卡片
 """
 
 from __future__ import annotations
@@ -42,6 +44,11 @@ VALID_DIAGRAM_TYPES = {
     "gitgraph", "xychart-beta", "block-beta", "quadrantchart", "sankey-beta",
     "requirementdiagram", "c4context",
 }
+
+MAX_NOTE_BYTES = 120 * 1024       # 120 KB
+MAX_NOTE_LINES = 3000             # 3,000 lines
+MAX_MERMAID_BLOCKS = 10           # per-note Mermaid ceiling
+MAX_CODE_BLOCKS = 100             # per-note fenced code block ceiling
 
 EDGE_LABEL_RE = re.compile(r"\|([^|\n]+)\|")
 FLOW_TYPES = {"flowchart", "graph"}
@@ -464,6 +471,31 @@ def check_obsidian_issues(
     return issues
 
 
+def check_note_budget(
+    md: str,
+    filepath: str,
+    mermaid_count: int,
+    fenced_block_count: int,
+) -> list:
+    """检测单篇体量 [W7] 与渲染组件密度 [W8]，避免 Obsidian 高内存/卡顿。"""
+    issues = []
+    rel = os.path.basename(filepath)
+    size_bytes = len(md.encode("utf-8"))
+    line_count = len(md.splitlines())
+
+    if size_bytes > MAX_NOTE_BYTES or line_count > MAX_NOTE_LINES:
+        issues.append((
+            "WARN", "W7", 0,
+            f"{rel} — 单篇体量过大（{size_bytes / 1024:.1f} KB，{line_count} 行；建议 ≤ {MAX_NOTE_BYTES // 1024} KB 且 ≤ {MAX_NOTE_LINES} 行），Obsidian 打开易高内存/卡顿，建议按主题或 H2 拆分为多篇并配 00-索引.md",
+        ))
+    if mermaid_count > MAX_MERMAID_BLOCKS or fenced_block_count > MAX_CODE_BLOCKS:
+        issues.append((
+            "WARN", "W8", 0,
+            f"{rel} — 渲染组件过密（Mermaid {mermaid_count} 个 / 代码块 {fenced_block_count} 个；建议 Mermaid ≤ {MAX_MERMAID_BLOCKS}、代码块 ≤ {MAX_CODE_BLOCKS}），建议拆篇或将简单对比/清单改为表格/紧凑 HTML 卡片",
+        ))
+    return issues
+
+
 # ── 文件级入口 ─────────────────────────────────────────────────────────────────
 
 def check_file(filepath: str) -> list:
@@ -475,13 +507,16 @@ def check_file(filepath: str) -> list:
 
     rel = os.path.basename(filepath)
     fenced_lines, fence_warns = analyze_fences(md, rel)
+    fenced_ranges = extract_fenced_ranges(md)
+    mermaid_blocks = extract_mermaid_blocks(md)
 
     issues = []
-    for start_line, content_lines, closed in extract_mermaid_blocks(md):
+    for start_line, content_lines, closed in mermaid_blocks:
         issues.extend(check_mermaid_block(start_line, content_lines, closed, filepath))
     issues.extend(check_obsidian_issues(md, filepath, fenced_lines=fenced_lines))
     issues.extend(check_html_div_quote_gap(md, filepath, fenced_lines))
     issues.extend(fence_warns)
+    issues.extend(check_note_budget(md, filepath, len(mermaid_blocks), len(fenced_ranges)))
     return issues
 
 
@@ -534,9 +569,11 @@ def main() -> int:
         print("  [W4] timeline 改用冒号分隔：period : 事件1 : 事件2")
         print("  [W5] 代码围栏改用 0 或 4 空格缩进")
         print("  [W6] callout 内嵌代码块围栏前后插入空 `>` 分隔行")
+        print("  [W7] 单篇体量过大（> 120 KB 或 > 3,000 行）：按主题或 H2 拆分为多篇并配 00-索引.md")
+        print("  [W8] 渲染组件过密（Mermaid > 10 或代码块 > 100）：拆篇或改用表格/紧凑 HTML 卡片")
         return 1
 
-    print("（WARN 多数不致命，但 W2/W4/W6 影响展示，建议一并修复）")
+    print("（WARN 多数不致命，但 W2/W4/W6 影响展示，W7/W8 提示单篇体量/渲染过载，建议按需拆分）")
     return 0
 
 

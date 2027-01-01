@@ -35,10 +35,10 @@ python3 $SKILL_DIR/scripts/extract_html.py \
 python3 $SKILL_DIR/scripts/extract_batch.py \
   "/path/to/课前学习资料" --pattern "*.html" --title "训练营名-课前学习资料"
 
-# 超过 12~15 个 html 时，先 --list 看全量排序，再按课程模块 --slice 分批提取成多篇 + 00-索引.md
+# 长技术讲义超过 4~6 个 html（或预计成稿 > 120 KB）时，先 --list 看全量排序与每文件体积（KB），再按课程模块 --slice 分批提取（每批建议 2~4 讲 / ≤ 500 sections）成多篇 + 00-索引.md
 python3 $SKILL_DIR/scripts/extract_batch.py "/path/to/课前学习资料" --pattern "*.html" --list
 python3 $SKILL_DIR/scripts/extract_batch.py \
-  "/path/to/课前学习资料" --pattern "*.html" --slice 1-8 --title "00-1 模块一" --output-dir /tmp/doc_notes_m1
+  "/path/to/课前学习资料" --pattern "*.html" --slice 1-4 --title "00-1 模块一" --output-dir /tmp/doc_notes_m1
 ```
 
 判断用哪种模式：同一批带连续编号的讲次文件（文件名形如 `NN-MM 序号. 标题.html`）→ 批量；
