@@ -56,7 +56,8 @@ SKILL_DIR="$(cd "$(dirname "<本 SKILL.md 的绝对路径>")" && pwd)"
 
 ### 4. 生成 JSON → 校验核验 → 渲染分离 PDF
 1. 将题目落为结构化中间格式 JSON（含 `answer`、`scoring_rules`、`hint`、`tier`、`ability` 与必需的 `figure`/`layout`）。
-2. 执行 `python3 -I "$SKILL_DIR/scripts/validate_exam.py" <exam.json>` 与 `python3 -I "$SKILL_DIR/scripts/verify_exam.py" <exam.json>` 检查结构、去重与学科内容；有 FAIL 必须修正，若出现近重复题干、同源错题重复、跨大题算式撞车或口算得数扎堆 warning，应先改题去重。
+   - **题干换行与判断/填空括号提示**：判断题若有情境铺垫或引导语/作答说明（如 `下面的说法对吗？（对的画“√”，错的画“×”）`），待判断的具体说法必须用 `\n` 单独换行（`render_exam.py` 会自动保留单换行），严禁粘在同一行；凡括号/横线不是填写带单位的纯数字，必须在**对应括号后直接**注明填写要求，禁止放在句末并用“第 1 空填…”指代：判断题写明 `对的画“√”，错的画“×”`（混合大题如“判断与填空”不可省略）；定性/枚举填空紧跟对应括号写明备选词（如 `一共（　　）（填“赚”或“亏”）了（　　）元`、`（　　）（填“够”或“不够”）`）；单位/符号仅在全大题所有空规则完全一致时才可统一写在 `instructions`，单题单空仍紧跟在对应括号后（如 `18（　　）（填“厘米”或“米”）`、`填“>”“<”或“=”`）。
+2. 执行 `python3 -I "$SKILL_DIR/scripts/validate_exam.py" <exam.json>` 与 `python3 -I "$SKILL_DIR/scripts/verify_exam.py" <exam.json>` 检查结构、去重与学科内容；有 FAIL 必须修正，若出现近重复题干、同源错题重复、跨大题算式撞车、口算得数扎堆或判断/填空括号缺少填写提示 warning，应先改题完善。
 3. 执行渲染（内置再次执行 `validate_exam` + `verify_exam`，默认直接输出 PDF、不落盘 `.md`，并按当次出卷建独立子目录、归档 `exam.json`）：
    ```bash
    python3 "$SKILL_DIR/scripts/render_exam.py" <exam.json> --child <称呼>

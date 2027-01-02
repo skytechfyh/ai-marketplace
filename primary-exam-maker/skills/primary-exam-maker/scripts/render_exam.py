@@ -82,6 +82,21 @@ def _format_options(opts: list[str]) -> list[str]:
     return [str(o) for o in opts]
 
 
+def _is_block_md_line(line: str) -> bool:
+    stripped = line.lstrip()
+    if not stripped:
+        return True
+    if stripped[0] in "|>#<":
+        return True
+    if stripped.startswith(("- ", "* ", "+ ")):
+        return True
+    if re.match(r"^\d+\.\s", stripped):
+        return True
+    if re.fullmatch(r"\{\{[^}]+\}\}", stripped):
+        return True
+    return False
+
+
 def build_student_md(
     data: dict,
     *,
@@ -154,11 +169,19 @@ def build_student_md(
             qno = it.get("no") or q_counter
             q_counter += 1
             badge = '<span class="badge">★ 拔高</span>' if it.get("tier") == "拔高" else ""
-            stem_lines = _strip_student_answers(str(it["stem"])).splitlines()
-            first = f"{qno}. {badge}{stem_lines[0]}"
-            lines.append(first)
-            for extra in stem_lines[1:]:
-                lines.append(f"    {extra}" if extra else "")
+            stem_lines = _strip_student_answers(str(it["stem"])).splitlines() or [""]
+            for idx, raw_line in enumerate(stem_lines):
+                need_hard_break = (
+                    idx + 1 < len(stem_lines)
+                    and not _is_block_md_line(raw_line)
+                    and not _is_block_md_line(stem_lines[idx + 1])
+                    and not re.search(r"<br\s*/?>\s*$", raw_line, re.IGNORECASE)
+                )
+                line_out = (raw_line.rstrip(" \t") + "  ") if need_hard_break else raw_line
+                if idx == 0:
+                    lines.append(f"{qno}. {badge}{line_out}")
+                else:
+                    lines.append(f"    {line_out}" if raw_line else "")
 
             if it.get("options"):
                 lines.append("")

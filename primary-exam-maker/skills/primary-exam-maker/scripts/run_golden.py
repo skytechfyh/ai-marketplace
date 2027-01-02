@@ -2759,6 +2759,109 @@ def check_regressions(rep: Report, tmp: Path, with_pdf: bool) -> None:
         c26_detail = str(exc)
     rep.add("配图打印尺寸与排版角色（aside/bubble/w=mm/宽矮条限幅/crop估算）", PASS if ok_26 else FAIL, c26_detail)
 
+    # 27) 判断与填空换行、单换行保留与括号填写提示校验
+    ok_27 = False
+    c27_detail = ""
+    try:
+        import render_pdf as _rp27
+        import validate_exam as _ve27
+
+        def _mk_profit_exam(c1_stem: str, c2_stem: str, inst: str = "先记住一句话：卖得比花掉的多是赚，少是亏。") -> dict:
+            return {
+                "schema": 1,
+                "exam_id": "t27-profit-loss",
+                "created_at": "2027-01-02",
+                "child": {"id": "test", "nickname": "测试", "grade": 3, "term": "上"},
+                "subject": "math",
+                "kind": "mistake",
+                "title": "判断与填空专项",
+                "scope": {"grade": 3, "term": "up", "units": [1, 6], "textbook_edition": "苏教版"},
+                "difficulty_level": "basic",
+                "total_points": 10,
+                "suggested_minutes": 10,
+                "sections": [{
+                    "id": "concept",
+                    "name": "判断与填空",
+                    "instructions": inst,
+                    "points": 10,
+                    "items": [
+                        {
+                            "id": "c1", "type": "判断", "points": 5, "unit": 1,
+                            "ability": "理解", "tier": "基础",
+                            "knowledge_points": ["M3U-6-06"],
+                            "stem": c1_stem,
+                            "answer": "×", "scoring_rules": "判断对得 5 分。",
+                            "hint": "比较总赚与单个赚。",
+                        },
+                        {
+                            "id": "c2", "type": "填空", "points": 5, "unit": 1,
+                            "ability": "理解", "tier": "基础",
+                            "knowledge_points": ["M3U-1-05", "M3U-6-06"],
+                            "stem": c2_stem,
+                            "answer": "赚；27；23。", "scoring_rules": "每空分值见细则。",
+                            "hint": "207 大于 180。",
+                        },
+                    ],
+                }],
+            }
+
+        bad_e1, bad_w1 = _ve27.validate_exam(_mk_profit_exam(
+            "文具店买进 6 个文具盒，花了 90 元，一共得到 96 元。\n\n下面的说法对吗？（对的画“√”，错的画“×”）每个文具盒赚了 6 元。（　　）",
+            "商店买进 9 个水杯，花了 180 元，全部卖出后得到 207 元。\n商店卖出这批水杯一共（　　）了（　　）元，每个水杯卖（　　）元。",
+        ))
+        no_hint_e, no_hint_w = _ve27.validate_exam(_mk_profit_exam(
+            "每个文具盒赚了 6 元。（　　）",
+            "商店买进 9 个水杯，花了 180 元，全部卖出后得到 207 元。\n商店卖出这批水杯一共（　　）（填“赚”或“亏”）了（　　）元，每个水杯卖（　　）元。",
+        ))
+        detached_idx_e, detached_idx_w = _ve27.validate_exam(_mk_profit_exam(
+            "每个文具盒赚了 6 元。（对的画“√”，错的画“×”）\n每个文具盒赚了 6 元。（　　）",
+            "商店买进 9 个水杯，花了 180 元，全部卖出后得到 207 元。\n商店卖出这批水杯一共（　　）了（　　）元（第 1 空填“赚”或“亏”），每个水杯卖（　　）元。",
+        ))
+        detached_tail_e, detached_tail_w = _ve27.validate_exam(_mk_profit_exam(
+            "每个文具盒赚了 6 元。（对的画“√”，错的画“×”）\n每个文具盒赚了 6 元。（　　）",
+            "商店买进 9 个水杯，花了 180 元，全部卖出后得到 207 元。\n商店卖出这批水杯一共（　　）了（　　）元（填“赚”或“亏”），每个水杯卖（　　）元。",
+        ))
+        good_exam = _mk_profit_exam(
+            "文具店买进 6 个文具盒，花了 90 元，全部卖出后一共得到 96 元。\n下面的说法对吗？（对的画“√”，错的画“×”）\n每个文具盒赚了 6 元。（　　）",
+            "商店买进 9 个水杯，花了 180 元，全部卖出后得到 207 元。\n商店卖出这批水杯一共（　　）（填“赚”或“亏”）了（　　）元，每个水杯卖（　　）元。",
+        )
+        good_e, good_w = _ve27.validate_exam(good_exam)
+
+        s_md27 = render_exam_mod.build_student_md(good_exam)
+        s_html27 = _rp27.build_html(s_md27)
+        mixed_exam = _mk_profit_exam(
+            "看表判断：（对的画“√”，错的画“×”）\n| 项 | 值 |\n|---|---|\n| 甲 | 1 |\n每个赚 6 元。（　　）",
+            "第一段说明。\n\n第二段提问：（　　）元。\n{{blank n=4}}",
+        )
+        mixed_md27 = render_exam_mod.build_student_md(mixed_exam)
+
+        ok_27 = (
+            any("concept/c1" in e and "同一行" in e for e in bad_e1)
+            and any("concept/c2" in w and "'赚'" in w for w in bad_w1)
+            and not no_hint_e
+            and any("concept/c1" in w and "填写符号" in w for w in no_hint_w)
+            and not detached_idx_e
+            and any("concept/c2" in w and "紧跟在对应括号后" in w for w in detached_idx_w)
+            and not detached_tail_e
+            and any("concept/c2" in w and "紧跟在对应括号后" in w for w in detached_tail_w)
+            and not good_e
+            and not good_w
+            and "下面的说法对吗？（对的画“√”，错的画“×”）<br />" in s_html27
+            and "全部卖出后得到 207 元。<br />" in s_html27
+            and "第一段说明。  \n" not in mixed_md27
+            and "看表判断：（对的画“√”，错的画“×”）  \n" not in mixed_md27
+            and "第二段提问：（　　）元。  \n" not in mixed_md27
+        )
+        if not ok_27:
+            c27_detail = (
+                f"bad_e={bad_e1} bad_w={bad_w1} no_hint_w={no_hint_w} "
+                f"detached_idx_w={detached_idx_w} detached_tail_w={detached_tail_w} "
+                f"good_e={good_e} good_w={good_w}"
+            )
+    except Exception as exc:
+        c27_detail = str(exc)
+    rep.add("判断与填空换行、单换行保留与括号填写提示校验", PASS if ok_27 else FAIL, c27_detail)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

@@ -132,6 +132,175 @@ def _extract_math_exprs(text: str) -> list[str]:
     return exprs
 
 
+_JUDGE_ITEM_TYPES = {"判断", "判断题", "看图判断"}
+_JUDGE_HINT_PAREN_RE = re.compile(
+    r"[（(][^）)\n]{0,28}(?:(?:对|正确)的[^）)\n]{0,8}[√✓][^）)\n]{0,8}(?:错|错误)的[^）)\n]{0,8}[×✗✕][”\"」\s]*"
+    r"|(?:填|画|打|勾|写)[^）)\n]{0,8}[√✓][^）)\n]{0,6}(?:或|、|,|，|/)[“\"「\s]*[×✗✕][”\"」\s]*)[）)]"
+)
+_GLUED_JUDGE_LEAD_RE = re.compile(
+    r"(?:下面|以下|上述|以上|这[种个])(?:的)?说法(?:对吗|正确吗|对不对)[？?]"
+)
+_JUDGE_SYMBOL_HINT_RE = re.compile(
+    r"(?:[√✓][\s\S]{0,16}[×✗✕]|[×✗✕][\s\S]{0,16}[√✓]"
+    r"|(?:对|正确)的[^。！？\n]{0,10}(?:画|打|填|勾|写)"
+    r"|(?:填|写)[“\"「\s]*(?:对|错|是|否|T|F)"
+    r"|对\s*(?:或|/)\s*错|正确\s*(?:或|/)\s*错误|T\s*/\s*F)",
+    re.IGNORECASE,
+)
+_BLANK_SLOT_RE = re.compile(r"[（(][\s\u3000\xa0]*[）)]|\{\{blank\b[^}]*\}\}|_{2,}|＿{2,}")
+_BLANK_PROSE_CLEAN_RE = re.compile(
+    r"[（(][\s\u3000\xa0]*[）)]|\{\{blank\b[^}]*\}\}|[_＿]+|[\s\u3000\xa0，。！？、；：（）()【】《》“”‘’\"'.,!?;:\-—…·]+"
+)
+_MATH_CHOICE_WORDS = {
+    "赚", "亏", "赚了", "亏了", "多", "少", "大", "小", "长", "短", "高", "矮",
+    "重", "轻", "快", "慢", "早", "晚", "便宜", "贵", "够", "不够", "能", "不能",
+    "是", "不是", "会", "不会", "对", "错", "行", "不行", "可以", "不可以",
+    "一样", "不一样", "相同", "不同", "相等", "不相等", "合算", "不合算", "划算",
+    "增加", "减少", "上升", "下降", "变大", "变小", "变长", "变短",
+    "一定", "可能", "不可能", "平移", "旋转",
+}
+_MATH_UNIT_WORDS = {
+    "厘米", "米", "分米", "毫米", "千米", "克", "千克", "吨",
+    "时", "分", "秒", "元", "角", "平方厘米", "平方分米", "平方米",
+}
+_MATH_OP_SYMBOLS = {"<", ">", "=", "＜", "＞", "＝", "+", "-", "＋", "－", "×", "÷"}
+_OP_HINT_RE = re.compile(r"填|比较|符号|[<>＜＞＝=＋－×÷+]")
+_OPEN_LE_HINT_RE = re.compile(r"(?:填|选|写)[^。！？\n]{0,16}[或/／、]")
+_OPEN_LE_PAREN_HINT_RE = re.compile(r"[（(][^）)\n]{1,12}[/／或][^）)\n]{1,12}[）)]")
+_BLANK_LE_RE = re.compile(r"(?:[（(][\s\u3000\xa0]*[）)]|\{\{blank\b[^}]*\}\}|_{2,}|＿{2,})了")
+_DETACHED_BLANK_HINT_RE = re.compile(r"(?:第\s*[1-9一二三四五]\s*空|前[一1]?个?空|后[一1]?个?空)\s*(?:填|选|写)")
+
+
+def _strip_blanks_and_punct(text: str) -> str:
+    return _BLANK_PROSE_CLEAN_RE.sub("", text)
+
+
+def _extract_answer_tokens(ans_raw) -> list[str]:
+    if isinstance(ans_raw, list):
+        raw_parts = [str(x) for x in ans_raw]
+    else:
+        s = str(ans_raw or "").strip()
+        if not s:
+            return []
+        first_sent = re.split(r"[。！？\n]", s, maxsplit=1)[0]
+        raw_parts = re.split(r"[；;、,，]+", first_sent)
+    tokens: list[str] = []
+    for part in raw_parts:
+        tok = re.sub(r"^(?:[①②③④⑤⑥⑦⑧]|[（(]\s*\d+\s*[）)]|第\s*\d+\s*空[:：\s]*)", "", part.strip())
+        tok = tok.strip(" \t\r\n\u3000“”‘’\"'（）()【】《》，。；：、,.!?;:")
+        if tok:
+            tokens.append(tok)
+    return tokens
+
+
+def _has_choice_hint(stem: str, sec_inst: str, word: str) -> bool:
+    base = word[:-1] if len(word) >= 2 and word.endswith("了") else word
+    esc = re.escape(base)
+    if re.search(rf"(?:填|选|写)[^。！？\n]{{0,20}}{esc}", stem):
+        return True
+    if re.search(rf"[（(][^）)\n]{{0,20}}{esc}[^）)\n]{{0,12}}[/／或、]", stem):
+        return True
+    if re.search(rf"[（(][^）)\n]{{0,12}}[/／或、][^）)\n]{{0,20}}{esc}[^）)\n]*[）)]", stem):
+        return True
+    if re.search(rf"[“\"「]{esc}[”\"」]\s*[或/／、]|[或/／、]\s*[“\"「]{esc}[”\"」]", stem):
+        return True
+    if re.search(rf"{esc}\s*[/／]\s*[\u4e00-\u9fff]|[\u4e00-\u9fff]\s*[/／]\s*{esc}", stem):
+        return True
+    if sec_inst and re.search(rf"(?:填|选|写)[^。！？\n]{{0,20}}{esc}", sec_inst):
+        return True
+    return False
+
+
+def _has_inline_choice_hint(stem: str, word: str) -> bool:
+    base = word[:-1] if len(word) >= 2 and word.endswith("了") else word
+    esc = re.escape(base)
+    return bool(re.search(rf"(?:{_BLANK_SLOT_RE.pattern})\s*[（(][^）)\n]{{0,20}}{esc}[^）)\n]*[）)]", stem))
+
+
+def _check_stem_clarity_and_layout(
+    sec: dict,
+    it: dict,
+    iloc: str,
+    subj: str | None,
+    errs: list[str],
+    warns: list[str],
+) -> None:
+    stem = str(it.get("stem") or "")
+    sec_inst = str(sec.get("instructions") or "")
+    itype = str(it.get("type") or "")
+    is_judge_item = itype in _JUDGE_ITEM_TYPES
+
+    # 规则 A：判断题引导语/作答说明与待判断命题粘在同一行（FAIL）
+    for line in stem.splitlines():
+        m_hint = _JUDGE_HINT_PAREN_RE.search(line)
+        if m_hint:
+            tail = line[m_hint.end():]
+            if len(_strip_blanks_and_punct(tail)) >= 2:
+                errs.append(f"{iloc}: 判断题作答提示与待判断命题粘在同一行，请在待判断命题前换行（\\n）")
+                break
+        elif is_judge_item:
+            m_lead = _GLUED_JUDGE_LEAD_RE.search(line)
+            if m_lead:
+                after = _JUDGE_HINT_PAREN_RE.sub("", line[m_lead.end():])
+                if len(_strip_blanks_and_punct(after)) >= 2:
+                    errs.append(f"{iloc}: 判断题引导问句与待判断命题粘在同一行，请在待判断命题前换行（\\n）")
+                    break
+
+    combined = f"{sec_inst}\n{stem}"
+
+    # 规则 B：判断题缺少括号作答符号提示（WARN）
+    if is_judge_item and not _JUDGE_SYMBOL_HINT_RE.search(combined):
+        warns.append(
+            f"{iloc}: 判断题的题干与大题说明均未写明括号内填写符号（如“对的画‘√’，错的画‘×’”），建议补充填写提示"
+        )
+
+    # 规则 C：数学填空题需填定性词/单位/符号或出现“（　）了”但缺少填写提示（WARN）
+    if subj == "math" and "填空" in itype and _BLANK_SLOT_RE.search(stem):
+        tokens = _extract_answer_tokens(it.get("answer"))
+        warned_choice = False
+        warned_unit = False
+        warned_op = False
+        for tok in tokens:
+            if not warned_choice and tok in _MATH_CHOICE_WORDS and not _has_choice_hint(stem, sec_inst, tok):
+                warns.append(
+                    f"{iloc}: 填空答案含定性/选择词 {tok!r}，但题干未给出括号填写提示（如“（填‘赚’或‘亏’）”），请在对应括号后直接注明填写内容（如“（　　）（填‘赚’或‘亏’）”）"
+                )
+                warned_choice = True
+            elif not warned_unit and tok in _MATH_UNIT_WORDS:
+                if "单位" not in combined and not _has_choice_hint(stem, sec_inst, tok):
+                    warns.append(
+                        f"{iloc}: 填空答案含单位 {tok!r}，但题干与大题说明未提示括号内填写单位（如“填合适的单位”或“填‘厘米’或‘米’”）"
+                    )
+                    warned_unit = True
+            elif not warned_op and tok in _MATH_OP_SYMBOLS:
+                if not _OP_HINT_RE.search(combined):
+                    warns.append(f"{iloc}: 填空答案含运算/比较符号 {tok!r}，但题干与大题说明未提示填写符号")
+                    warned_op = True
+
+        if not warned_choice and _BLANK_LE_RE.search(stem):
+            if not _OPEN_LE_HINT_RE.search(stem) and not _OPEN_LE_PAREN_HINT_RE.search(stem):
+                warns.append(
+                    f"{iloc}: 填空题出现“（　）了”结构，但题干未给出括号填写提示（如“（填‘赚’或‘亏’）”），请在对应括号后直接注明填写内容（如“（　　）（填‘赚’或‘亏’）”）"
+                )
+
+        if _DETACHED_BLANK_HINT_RE.search(stem):
+            warns.append(
+                f"{iloc}: 括号填写提示使用了后置“第 N 空填…”写法，请直接紧跟在对应括号后提示（如“（　　）（填‘赚’或‘亏’）”）"
+            )
+        elif len(_BLANK_SLOT_RE.findall(stem)) >= 2 and any(t not in _MATH_CHOICE_WORDS for t in tokens):
+            for tok in tokens:
+                if (
+                    tok in _MATH_CHOICE_WORDS
+                    and _has_choice_hint(stem, "", tok)
+                    and not _has_choice_hint("", sec_inst, tok)
+                    and not _has_inline_choice_hint(stem, tok)
+                ):
+                    warns.append(
+                        f"{iloc}: 多空题中定性/选择词 {tok!r} 的填写提示未紧跟在对应括号后，请改为“（　　）（填‘…’或‘…’）”形式"
+                    )
+                    break
+
+
 def _check_duplicates_and_clustering(sections: list[dict], subj: str | None, kind: str | None, warns: list[str]) -> None:
     """检查同源错题重复、近重复题干、跨大题算式撞车及口算得数扎堆。"""
     if kind == "dictation":
@@ -331,6 +500,9 @@ def validate_exam(data: dict) -> tuple[list[str], list[str]]:
                     directives.expand(stem)
                 except ValueError as e:
                     errs.append(f"{iloc}: stem 指令错误：{e}")
+
+            if kind != "dictation" and sid != "dictation":
+                _check_stem_clarity_and_layout(sec, it, iloc, subj, errs, warns)
 
             if it.get("options") is not None:
                 opts = it["options"]
